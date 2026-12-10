@@ -1,0 +1,32 @@
+# Pinakes: gestore della tua libreria di film, serie, fumetti e libri (con il player nel pannello).
+#
+#   1. Copia .env.example in .env e controlla i percorsi.
+#   2. docker compose up -d
+#   3. Apri http://IP-DEL-COMPUTER:8787 e segui la procedura guidata.
+#
+# Aggiornare: docker compose pull && docker compose up -d
+# Altre funzioni con i plugin: dal pannello (Impostazioni → Plugin). I plugin tengono i loro file in config/dati/<id>.
+
+name: pinakes
+
+services:
+  pinakes:
+    image: slepland/pinakes:${PINAKES_VERSIONE:-latest}
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-}                         # fuso orario: si sceglie al primo avvio (o qui, es. Europe/Rome)
+      - PUID=${PUID:-1000}                 # i file in libreria appartengono a questo utente
+      - PGID=${PGID:-1000}
+    volumes:
+      - ${CONFIG_DIR:-./config}:/config          # database, backup e impostazioni
+      - ./castarr.yaml:/config/castarr.yaml:ro
+      - ${MEDIA_DIR:?imposta MEDIA_DIR in .env}:/media
+    ports:
+      - "${PORTA:-8787}:8787"
+    # Cartelle di rete (NFS, SMB) montate da Pinakes dal pannello: servono questi permessi.
+    # NET_ADMIN e /dev/net/tun servono solo ai plugin con una rete privata (VPN).
+    cap_add: [SYS_ADMIN, DAC_READ_SEARCH, NET_ADMIN]
+    security_opt: [apparmor:unconfined]
+    # devices:
+    #   - /dev/net/tun:/dev/net/tun     # plugin con una rete privata (VPN)
+    #   - /dev/dri:/dev/dri             # scheda video Intel/AMD: poi in Impostazioni → Lingue e formato scegli qsv o vaapi

@@ -1,0 +1,21 @@
+# Pinakes: configurazione di partenza. Quasi tutto si imposta poi dal pannello
+# (procedura guidata al primo avvio, poi Impostazioni): qui servono solo le cartelle.
+#
+# Le cartelle sono quelle VISTE DAL CONTAINER (vedi «volumes» in docker-compose.yml):
+#   /media  -> la tua libreria
+
+database: /config/castarr.db
+
+# Lingua e fuso orario li scegli al primo avvio (poi in Impostazioni → Lingue e formato). Oppure qui:
+# lingua_mia: ita          # la lingua che preferisci per audio e sottotitoli
+# lingua_riserva: eng      # se nella tua lingua non c'è («originale» = la lingua originale del titolo)
+# fuso_orario: Europe/Rome
+
+cartella_serie: /media/Serie
+cartella_film: /media/Film
+cartella_lavoro: /config/lavoro   # conversioni: fuori dalla libreria
+
+# Trakt: di serie c'è l'app di Pinakes (pubblica, senza secret): ognuno collega il SUO account (Impostazioni → Trakt,
+# o «Il mio Trakt»). Puoi usare un'app tua: trakt_client_id: <il tuo Client ID>; «nessuna» per fare senza Trakt.
+
+# Nessun plugin preinstallato: li aggiungi tu, se vuoi, dal pannello (Impostazioni → Plugin).
