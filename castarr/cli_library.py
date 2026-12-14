@@ -12,7 +12,7 @@ from castarr.db import Database, now_iso
 from castarr.trakt import TraktAuthError, TraktClient, TraktError
 
 COMMANDS = ("trakt", "sync", "aggiungi", "libreria", "scan", "calendario", "ical",
-            "importa-arr", "importa-cartelle")
+            "importa-arr", "importa-cartelle", "serie-doppie")
 GIORNI = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"]
 
 
@@ -40,6 +40,10 @@ def register(sub, parent: argparse.ArgumentParser) -> None:
     p = sub.add_parser("importa-cartelle", parents=[parent],
                        help="riconosce su Trakt le cartelle già in libreria non ancora note")
     p.add_argument("--prova", action="store_true", help="mostra cosa farebbe, senza importare")
+
+    p = sub.add_parser("serie-doppie", parents=[parent],
+                       help="schede doppie della stessa serie (stesso id TMDB/TheTVDB/IMDb), e unione")
+    p.add_argument("--unisci", action="store_true", help="unisce ogni gruppo nella scheda indicata con «tieni»")
 
     p = sub.add_parser("calendario", parents=[parent], help="prossime uscite")
     p.add_argument("--giorni", type=int, default=14)
@@ -230,11 +234,36 @@ def _cmd_ical(args, settings: Settings, db: Database) -> int:
     return 0
 
 
+def _cmd_serie_doppie(args, settings: Settings, db: Database) -> int:
+    """Le schede doppie della stessa serie (issue #3); con --unisci le unisce."""
+    from castarr import titles
+    groups = titles.duplicate_shows(db)
+    if not groups:
+        print("Nessuna serie doppia.")
+        return 0
+    for g in groups:
+        print(f"{g['titolo']}:")
+        for x in g["schede"]:
+            mark = "tieni" if x["id"] == g["tieni"] else "togli"
+            print(f"  [{mark}] id {x['id']} ({x['slug'] or '-'}) «{x['titolo']}» {x['anno'] or ''}, "
+                  f"{x['file']} file, cartella {x['cartella'] or '-'}")
+        if args.unisci:
+            for drop in g["togli"]:
+                r = titles.merge_shows(db, keep=g["tieni"], drop=drop)
+                db.commit()
+                print(f"  unita: {r['file_spostati']} file passati alla scheda {g['tieni']}"
+                      + (f", {len(r['file_persi'])} file di episodi che quella scheda non ha (tornano in «Da abbinare»)"
+                         if r["file_persi"] else ""))
+    if not args.unisci:
+        print("Per unirle: pinakes serie-doppie --unisci")
+    return 0
+
+
 HANDLERS = {
     "trakt": _cmd_trakt, "sync": _cmd_sync, "aggiungi": _cmd_aggiungi,
     "libreria": _cmd_libreria, "scan": _cmd_scan,
     "importa-arr": _cmd_importa_arr, "importa-cartelle": _cmd_importa_cartelle,
-    "calendario": _cmd_calendario, "ical": _cmd_ical,
+    "calendario": _cmd_calendario, "ical": _cmd_ical, "serie-doppie": _cmd_serie_doppie,
 }
 
 

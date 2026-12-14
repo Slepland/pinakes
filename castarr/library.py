@@ -39,13 +39,21 @@ def add_show(db: Database, client: TraktClient, show: dict, language: str | None
              origine: str = "libreria") -> int:
     """Aggiunge (o aggiorna) una serie e ne legge gli episodi. Ritorna n. episodi.
 
-    `language`: la mia lingua; se diversa dall'inglese recupera il titolo tradotto."""
+    `language`: la mia lingua; se diversa dall'inglese recupera il titolo tradotto.
+
+    Se la serie c'è già con un altro id (es. presa da TMDB e ora aggiunta da Trakt, issue #3), la scheda vecchia
+    si unisce a questa: file, cartella, visti e download passano qui, e non restano due schede della stessa serie."""
+    other = db.same_show(show)
     new = db.upsert_show(show)
     _local_title(db, client, "shows", show["id"], language, show.get("local_title"))
     eps = client.show_episodes(show["id"])
     for ep in eps:
         db.upsert_episode(ep)
     db.mark_refreshed(show["id"])
+    if other is not None:
+        from castarr import titles
+        titles.merge_shows(db, keep=show["id"], drop=other)
+        new = False                    # per i plugin non è una serie nuova: c'era già
     if new and origine:
         new_show(db, show["id"], origine)
     db.commit()
@@ -194,6 +202,8 @@ def sync(db: Database, client: TraktClient, settings: Settings,
     chosen = library_lists(db)
     if watchlist and "watchlist" in chosen:
         for show in client.watchlist_shows():
+            if db.same_show(show) is not None:      # già in libreria con un altro id (issue #3): non si raddoppia
+                continue
             if db.upsert_show(show):
                 new_show(db, show["id"], "trakt")
                 report.new_shows.append(show["title"])
@@ -210,6 +220,8 @@ def sync(db: Database, client: TraktClient, settings: Settings,
                 if lst["id"] not in personal:
                     continue
                 for kind, it in lst["elementi"]:
+                    if kind == "shows" and db.same_show(it) is not None:
+                        continue                    # già in libreria con un altro id (issue #3)
                     if kind == "shows" and db.upsert_show(it):
                         new_show(db, it["id"], "trakt")
                         report.new_shows.append(it["title"])
