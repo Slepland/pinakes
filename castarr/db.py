@@ -306,6 +306,24 @@ class Database:
         )
         return True
 
+    def same_show(self, show: dict) -> int | None:
+        """Un'altra scheda della stessa serie, con un altro id (issue #3): stesso id TMDB, TheTVDB o IMDb, oppure
+        l'id che la serie avrebbe presa da TMDB o TheTVDB. None se la serie non c'è o c'è già con questo id."""
+        if self.conn.execute("SELECT 1 FROM shows WHERE id = ?", (show["id"],)).fetchone():
+            return None
+        for col in ("tmdb", "tvdb", "imdb"):
+            v = show.get(col)
+            if v:
+                r = self.conn.execute(f"SELECT id FROM shows WHERE {col} = ? AND id != ? ORDER BY id", (v, show["id"])).fetchone()
+                if r:
+                    return r["id"]
+        ids = ([-int(show["tmdb"])] if show.get("tmdb") else []) + \
+              ([-(TVDB_SHOW_BASE + int(show["tvdb"]))] if show.get("tvdb") else [])
+        for rid in ids:
+            if rid != show["id"] and self.conn.execute("SELECT 1 FROM shows WHERE id = ?", (rid,)).fetchone():
+                return rid
+        return None
+
     def shows(self, only_monitored: bool = False) -> list[sqlite3.Row]:
         sql = "SELECT * FROM shows"
         if only_monitored:
