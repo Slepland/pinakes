@@ -41,22 +41,55 @@ def _usable(settings: Settings, path: str | None) -> bool:
 
 
 def show_folder(settings: Settings, show) -> Path:
-    if _usable(settings, _get(show, "path")):  # serie già in libreria (es. da Sonarr): la sua cartella
-        return Path(show["path"])
+    path = _get(show, "path")
+    if _usable(settings, path):  # serie già in libreria (es. da Sonarr): la sua cartella
+        return Path(path)
+    if path:
+        # cartella in archivio: i file nuovi vanno nella cartella principale corrispondente (stesso percorso
+        # relativo), non in una cartella nuova «Titolo (anno)» che a Jellyfin sembra un'altra serie
+        from castarr import archivi
+        if archivi.is_archive_path(settings, path.replace("\\", "/")):
+            main = archivi.to_main(settings, path)
+            if main != archivi._p(path) and _usable(settings, main):
+                return Path(main)
     from castarr import categories
     root = categories.folder_for_new(settings, "serie", show)
     if root is None:
         raise ImportError_("imposta cartella_serie (o le categorie) nel file di configurazione")
     year = f" ({show['year']})" if show["year"] else ""
-    return root / safe(f"{show['title']}{year}")
+    existing = _existing_folder(root, show)
+    return existing or root / safe(f"{show['title']}{year}")
+
+
+def _existing_folder(root: Path, show) -> Path | None:
+    """Una cartella della stessa serie che c'è già nella radice: col titolo (anche quello nella mia lingua),
+    con o senza anno. Così un secondo download non apre «MasterChef (IT) (2011)» accanto a «MasterChef Italia»."""
+    year = f" ({show['year']})" if show["year"] else ""
+    titles = [t for t in dict.fromkeys((_get(show, "title_local"), show["title"])) if t]
+    for t in titles:
+        for name in dict.fromkeys((safe(t + year), safe(t))):
+            d = root / name
+            if d.is_dir():
+                return d
+    return None
+
+
+_YEAR_SUFFIX = re.compile(r"\s*\(\d{4}\)$")
+_PLACEHOLDER = re.compile(r"^(episode|episodio|puntata)\s*\d+$", re.I)   # titolo che la fonte non ha ancora
 
 
 def episode_path(settings: Settings, show, season: int, numbers: list[int],
                  ep_title: str | None) -> Path:
     ext = import_preset(settings).container
     code = f"S{season:02d}E{numbers[0]:02d}" + (f"-E{numbers[-1]:02d}" if len(numbers) > 1 else "")
-    name = f"{show['title']} - {code}" + (f" - {ep_title}" if ep_title else "")
-    return season_folder(show_folder(settings, show), season) / f"{safe(name)}.{ext}"
+    base = show_folder(settings, show)
+    # il nome del file segue la cartella della serie (es. «MasterChef Italia»), non il titolo della fonte di
+    # dati («MasterChef (IT)»): così i file nuovi somigliano a quelli che ci sono già
+    title = _YEAR_SUFFIX.sub("", base.name) or show["title"]
+    if ep_title and _PLACEHOLDER.match(ep_title.strip()):
+        ep_title = None
+    name = f"{title} - {code}" + (f" - {ep_title}" if ep_title else "")
+    return season_folder(base, season) / f"{safe(name)}.{ext}"
 
 
 def season_number(name: str) -> int | None:
