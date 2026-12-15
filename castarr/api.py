@@ -2570,6 +2570,40 @@ class App(PanelMixin):
                 job.dettagli = r
                 job.message = f"spostati {r['spostati']}" + (f", problemi {len(r['errori'])}" if r["errori"] else "")
             return 202, self.worker.submit("sposta", f"sistema i file di «{serie or nome}»", go).as_dict()
+        if rest == ["controllo"]:                                # «Controlla la serie»: il controllo unico dell'agente
+            from castarr import letture_controllo
+            data = _json(body) if method == "POST" else {}
+            nome = str((q.get("categoria") if method == "GET" else data.get("categoria")) or "")
+            serie = str((q.get("serie") if method == "GET" else data.get("serie")) or "")
+            label = f"controlla la serie {nome}/{serie}"
+            running = next((j for j in list(self.worker.jobs.values()) if j.label == label and j.state in ("in_coda", "in_corso")), None)
+            if method == "GET":
+                with self.db() as db:
+                    last = letture_controllo.ultimo(db, nome, serie) or {}
+                return 200, {**last, "lavoro": running.id if running else None}
+            if not agente_mod.attivo(self.settings):
+                raise ApiError(409, "l'agente non è configurato")
+            if running:
+                return 202, running.as_dict()
+            with self.db() as db:
+                try:
+                    req = letture_controllo.richiesta(db, nome, serie)
+                except ValueError as e:
+                    raise ApiError(404, str(e)) from e
+
+            def go_check(job, req=req):
+                try:
+                    res = agente_mod.fumetti(self.settings, "verifica", req)
+                except Exception as e:  # noqa: BLE001
+                    with self.db() as db:
+                        letture_controllo.salva(db, nome, serie, None, str(e))
+                    raise
+                out = letture_controllo.esito(req, res)
+                with self.db() as db:
+                    letture_controllo.salva(db, nome, serie, out)
+                job.dettagli = out
+                job.message = "controllo pronto"
+            return 202, self.worker.submit("riconosci", label, go_check).as_dict()
         if method == "POST" and rest == ["agente"]:             # azioni dell'agente sui fumetti (issue #36)
             data = _json(body)
             azione, nome, serie = data.get("azione"), str(data.get("categoria") or ""), data.get("serie")

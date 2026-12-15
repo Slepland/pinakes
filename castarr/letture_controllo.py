@@ -1,0 +1,194 @@
+"""«Controlla la serie»: un solo controllo dell'agente su una serie di fumetti, al posto delle quattro azioni di prima
+(edizione, completa, ordine, controlla i dati).
+
+In una passata sola l'agente dice:
+- se il nome della serie è quello giusto (e quale è, se no);
+- quali altre serie dello scaffale sono in realtà la stessa, scritta con un wording diverso («serie sorelle»: i numeri
+  sparpagliati in più cartelle), da unire;
+- le correzioni ai dati dei singoli albi (numero, titolo, anno, edizione...), anche di quelli delle serie sorelle;
+- le uscite reali e i numeri mancanti, contando anche quelli delle serie sorelle.
+
+Pinakes ci aggiunge quello che sa da solo: i doppioni (lo stesso numero due volte) e quali numeri delle serie sorelle
+ci sono già nella serie. Pinakes non scarica niente: un plugin può aggiungere ai mancanti dove trovarli (aggancio
+«serie.mancanti» del pannello).
+
+L'ultimo controllo di ogni serie resta salvato (kv «controllo_serie:<scaffale>|<serie>»): si riapre anche dopo aver
+chiuso la finestra o ricaricato la pagina.
+"""
+
+from __future__ import annotations
+
+import difflib
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+
+from castarr.letture_serie import _norm
+
+CAMPI = ("serie", "numero", "titolo", "edizione", "anno", "autore", "editore")
+MAX_SORELLE = 12
+PAROLE_VUOTE = {"il", "lo", "la", "i", "gli", "le", "l", "un", "una", "uno", "di", "del", "della", "dei", "degli", "delle",
+                "dello", "da", "e", "ed", "in", "a", "al", "the", "of", "and", "n", "nr", "num", "vol", "volume", "serie",
+                "edizione", "nuova", "speciale"}
+
+
+def key(categoria: str, serie: str) -> str:
+    return f"controllo_serie:{categoria}|{serie}"
+
+
+def _words(s: str | None) -> set[str]:
+    s = _norm_spaces(s)
+    return {w for w in s.split() if w not in PAROLE_VUOTE and not w.isdigit() and len(w) > 1}
+
+
+def _norm_spaces(s: str | None) -> str:
+    import unicodedata
+    s = "".join(c for c in unicodedata.normalize("NFKD", s or "") if not unicodedata.combining(c)).lower()
+    s = re.sub(r"\((19|20)\d\d\)", " ", s)
+    return re.sub(r"\W+", " ", s.replace("’", " ").replace("'", " ")).strip()
+
+
+def simile(a: str, b: str) -> bool:
+    """Due nomi di serie che potrebbero essere la stessa: stesso nome normalizzato, nomi molto vicini o
+    parole importanti quasi tutte in comune («Almanacco della Paura» / «Almanacco Paura» / «Dylan Dog Almanacco della paura»)."""
+    if not a or not b or a == b:
+        return False
+    na, nb = _norm(a), _norm(b)
+    if na and na == nb:
+        return True
+    if difflib.SequenceMatcher(None, na, nb).ratio() >= 0.8:
+        return True
+    wa, wb = _words(a), _words(b)
+    if not wa or not wb:
+        return False
+    comuni = wa & wb
+    return len(comuni) >= min(len(wa), len(wb)) and len(comuni) >= max(1, min(2, min(len(wa), len(wb))))
+
+
+def _albo(r) -> dict:
+    """Un albo per l'agente, senza i campi vuoti (la richiesta resta corta: il servizio la taglia a 60000 caratteri)."""
+    a = {"id": r["id"], "serie": r["serie"], "numero": r["numero"], "titolo": r["titolo"], "edizione": r["edizione"],
+         "anno": r["anno"], "editore": r["editore"], "autore": r["autore"], "pagine": r["pagine"], "file": Path(r["path"]).name}
+    return {k: v for k, v in a.items() if v not in (None, "") or k in ("id", "serie", "file")}
+
+
+def _numkey(numero, edizione="") -> str:
+    n = re.sub(r"^0+(?=\d)", "", str(numero or "").strip()).lower()
+    return f"{(edizione or '').strip().lower()}|{n}"
+
+
+def richiesta(db, categoria: str, serie: str) -> dict:
+    """I dati per l'agente: gli albi della serie, le serie sorelle candidate con i loro albi, i nomi delle altre serie."""
+    from castarr import letture_diario
+    rows = db.conn.execute("SELECT * FROM letture WHERE categoria = ? AND COALESCE(serie, '') = ?", (categoria, serie or "")).fetchall()
+    if not rows:
+        raise ValueError("nessun albo in questa serie")
+    nomi = [r["serie"] for r in db.conn.execute(
+        "SELECT serie, COUNT(*) AS n FROM letture WHERE categoria = ? AND serie IS NOT NULL AND serie != '' AND serie != ? "
+        "GROUP BY serie ORDER BY n DESC", (categoria, serie or ""))]
+    cand = [n for n in nomi if simile(serie, n)][:MAX_SORELLE]
+    sorelle = []
+    for n in cand:
+        rs = db.conn.execute("SELECT * FROM letture WHERE categoria = ? AND serie = ?", (categoria, n)).fetchall()
+        sorelle.append({"serie": n, "albi": [_albo(r) for r in rs][:120]})
+    info = letture_diario.series_info(db, categoria).get(serie) or {}
+    return {"serie": serie, "editore": rows[0]["editore"], "totale": info.get("totale"), "stato": info.get("stato"),
+            "albi": [_albo(r) for r in rows][:400], "sorelle": sorelle,
+            "altre_serie": [n for n in nomi if n not in cand][:400]}
+
+
+def doppioni(albi: list[dict]) -> list[dict]:
+    """Lo stesso numero (della stessa edizione) più di una volta: [{numero, edizione, albi: [{id, serie, file}]}]."""
+    by: dict[str, list] = {}
+    for a in albi:
+        if a.get("numero") in (None, ""):
+            continue
+        by.setdefault(_numkey(a["numero"], a.get("edizione")), []).append(a)
+    out = []
+    for lst in by.values():
+        if len(lst) > 1:
+            out.append({"numero": lst[0]["numero"], "edizione": lst[0].get("edizione") or "",
+                        "albi": [{"id": a["id"], "serie": a["serie"], "file": a["file"]} for a in lst]})
+    return sorted(out, key=lambda d: (d["edizione"], _sortnum(d["numero"])))
+
+
+def _sortnum(n) -> float:
+    m = re.search(r"\d+(?:\.\d+)?", str(n or ""))
+    return float(m.group()) if m else 1e9
+
+
+def esito(req: dict, res: dict) -> dict:
+    """Mette insieme la risposta dell'agente e quello che Pinakes sa da solo; scarta quello che non torna
+    (albi che non sono della serie o delle sorelle, campi sconosciuti, serie sorelle inventate)."""
+    serie = req["serie"]
+    albi = {a["id"]: a for a in req["albi"]}
+    sor_by = {s["serie"]: s for s in req["sorelle"]}
+    for s in req["sorelle"]:
+        for a in s["albi"]:
+            albi.setdefault(a["id"], a)
+
+    nome = res.get("nome") if isinstance(res.get("nome"), dict) else {}
+    giusto = str(nome.get("giusto") or "").strip()[:200] or serie
+
+    stesse = []
+    for s in res.get("stessa_serie") or []:
+        n = str((s or {}).get("serie") or "").strip() if isinstance(s, dict) else str(s or "").strip()
+        if n in sor_by and n not in {x["serie"] for x in stesse}:
+            stesse.append({"serie": n, "perche": str((s or {}).get("perche") or "")[:400] if isinstance(s, dict) else "",
+                           "albi": len(sor_by[n]["albi"])})
+    # numeri delle sorelle che ci sono già nella serie: unendo diventano doppioni
+    mine = {_numkey(a["numero"], a.get("edizione")) for a in req["albi"] if a.get("numero")}
+    for s in stesse:
+        s["numeri"] = sorted({a["numero"] for a in sor_by[s["serie"]]["albi"] if a.get("numero")}, key=_sortnum)
+        s["gia_presenti"] = sorted({a["numero"] for a in sor_by[s["serie"]]["albi"]
+                                    if a.get("numero") and _numkey(a["numero"], a.get("edizione")) in mine}, key=_sortnum)
+
+    proposte = []
+    for p in res.get("proposte") or []:
+        try:
+            pid = int(p.get("id"))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        campo = p.get("campo")
+        if pid not in albi or campo not in CAMPI:
+            continue
+        val = p.get("valore")
+        val = "" if val is None else str(val)[:300]
+        if str(albi[pid].get(campo) or "") == val:
+            continue
+        proposte.append({"id": pid, "campo": campo, "valore": val, "perche": str(p.get("perche") or "")[:400]})
+
+    uniti = list(req["albi"]) + [a for s in stesse for a in sor_by[s["serie"]]["albi"]]
+    presenti = {_numkey(a["numero"]).split("|", 1)[1] for a in uniti if a.get("numero")}
+    mancanti = []
+    for n in res.get("mancanti") or []:
+        k = _numkey(n).split("|", 1)[1]
+        if k and k not in presenti and str(n) not in mancanti:
+            mancanti.append(str(n).strip()[:20])
+    try:
+        totale = int(res["totale"]) if res.get("totale") not in (None, "") else req.get("totale")
+    except (TypeError, ValueError):
+        totale = req.get("totale")
+    dove = [{"numeri": str(d.get("numeri") or "")[:100], "fonte": str(d.get("fonte") or "")[:300], "nota": str(d.get("nota") or "")[:300]}
+            for d in (res.get("dove") or []) if isinstance(d, dict)]
+    return {
+        "serie": serie,
+        "nome": {"attuale": serie, "giusto": giusto, "cambia": giusto != serie, "perche": str(nome.get("perche") or "")[:600]},
+        "stessa_serie": stesse,
+        "doppioni": doppioni(uniti),
+        "proposte": proposte,
+        "albi": {str(i): {k: a.get(k) for k in ("serie", "numero", "edizione", "titolo", "anno", "file")} for i, a in albi.items()},
+        "totale": totale, "stato": str(res.get("stato") or req.get("stato") or "")[:30],
+        "mancanti": sorted(mancanti, key=_sortnum), "dove": dove,
+        "note": str(res.get("note") or "")[:1500],
+    }
+
+
+def salva(db, categoria: str, serie: str, risultato: dict | None, errore: str | None = None) -> dict:
+    v = {"quando": datetime.now(UTC).isoformat(timespec="seconds"), "risultato": risultato, "errore": errore}
+    db.set_json(key(categoria, serie), v)
+    return v
+
+
+def ultimo(db, categoria: str, serie: str) -> dict | None:
+    return db.get_json(key(categoria, serie))
