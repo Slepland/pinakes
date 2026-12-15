@@ -1,0 +1,28 @@
+# Di solito l'agente sta nello stesso container di Pinakes (Dockerfile principale con castarr-agent/ nel contesto e
+# CON_AGENTE=1): lì si collega da solo, senza indirizzo né chiave da scrivere.
+# Usa questo compose solo se lo vuoi in un container separato: allora in Impostazioni → Agenti → Servizio agente
+# scrivi l'indirizzo (http://castarr-agent:8799) e la stessa AGENT_API_KEY data qui.
+# Agente di ricerca per castarr. Claude Code non interattivo, strumenti di ricerca in sola lettura.
+# Parla solo con castarr sulla rete Docker di castarr (CASTARR_NETWORK, nessuna porta pubblicata).
+# Credenziali: CLAUDE_HOME = la cartella dell'utente che ha fatto il login con `claude` (contiene .claude e .claude.json).
+name: castarr-agent
+services:
+  agente:
+    build: .
+    image: castarr-agent:local
+    container_name: castarr-agent
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      - AGENT_API_KEY=${AGENT_API_KEY}
+      - AGENT_MODEL=claude-haiku-5-5
+      - AGENT_TIMEOUT=240
+      - HOME=/home/node
+    volumes:
+      - ${CLAUDE_HOME:?imposta CLAUDE_HOME (es. /home/utente)}/.claude:/home/node/.claude
+      - ${CLAUDE_HOME}/.claude.json:/home/node/.claude.json
+    networks: [castarr]
+networks:
+  castarr:
+    name: ${CASTARR_NETWORK:-castarr_default}
+    external: true
