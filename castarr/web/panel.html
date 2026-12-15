@@ -3229,6 +3229,8 @@
                                 api('POST', 'letture/kindle/prepara', { ids: ids }).then(function () { toast('Preparo ' + ids.length + ' albi per il Kindle (lo vedi in Sistema)'); }, fail);
                             } }, [icon('device-tablet'), 'Prepara per Kindle']),
                             h('button', { class: 'btn', onclick: function () { seriesIssues(nome, st.serie, U, function () { lettureView(nome, st.serie); }); } }, [icon('list-numbers'), 'Uscite']),
+                            perm('amministra') && !MENU.agente ? h('span', { title: 'Serve l’agente: configuralo in Impostazioni → Agenti (servizio agente e chiave). Appena è pronto, il pulsante si sblocca.' },
+                                h('button', { class: 'btn', disabled: true, style: 'pointer-events:none' }, [icon('wand'), 'Controlla la serie'])) : null,
                             MENU.agente && perm('amministra') ? h('button', { class: 'btn', title: 'L’agente controlla nome, serie simili, doppioni, dati degli albi e mancanti', onclick: function () {
                                 seriesCheck(nome, st.serie, function (dest) { if (dest && dest !== st.serie) { go('letserie:' + encodeURIComponent(nome + '/' + dest)); } else { lettureView(nome, st.serie); } });
                             } }, [icon('wand'), 'Controlla la serie']) : null] });
