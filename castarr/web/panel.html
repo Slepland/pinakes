@@ -925,15 +925,17 @@
     }
     var ZAP = null;   // zapping in corso: {list, idx, more, onclose, act}
     var MODAL_LOCKED = false;
+    var MODAL_STICKY = false;   // la finestra si chiude solo con «Chiudi» (non col clic fuori né con Esc)
     function closeModal() {
         if (MODAL_LOCKED) { return; }
         document.getElementById('modal').classList.remove('open');
         var z = ZAP; ZAP = null;
         if (z && z.onclose) { z.onclose(); }
     }
-    function modal(title, content, keepZap, locked) {
+    function modal(title, content, keepZap, locked, sticky) {
         if (!keepZap) { ZAP = null; }
         MODAL_LOCKED = !!locked;
+        MODAL_STICKY = !!sticky;
         // (Pinakes) la finestra usa le classi modal-c per non scontrarsi con Tabler
         var box = document.getElementById('modalBox');
         box.innerHTML = '';
@@ -941,8 +943,8 @@
         box.appendChild(content);
         document.getElementById('modal').classList.add('open');
     }
-    document.getElementById('modal').addEventListener('click', function (e) { if (e.target.id === 'modal') { closeModal(); } });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeModal(); } });
+    document.getElementById('modal').addEventListener('click', function (e) { if (e.target.id === 'modal' && !MODAL_STICKY) { closeModal(); } });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !MODAL_STICKY) { closeModal(); } });
     document.addEventListener('keydown', function (e) {
         if (!ZAP || !document.getElementById('modal').classList.contains('open')) { return; }
         if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey) { return; }
@@ -1365,7 +1367,7 @@
     function comicAgent(azione, scope, items, after) {
         var box = h('div', {}, [h('p', {}, 'L’agente sta lavorando (' + COMIC_AGENT[azione].toLowerCase() + '): può volerci qualche minuto.'),
             h('div', { class: 'progress progress-sm' }, h('div', { class: 'progress-bar progress-bar-indeterminate' }))]);
-        modal(COMIC_AGENT[azione] + (scope.serie ? ': ' + scope.serie : ''), box);
+        modal(COMIC_AGENT[azione] + (scope.serie ? ': ' + scope.serie : ''), box, false, false, true);
         var byId = {}; (items || []).forEach(function (x) { byId[x.id] = x; });
         api('POST', 'letture/agente', Object.assign({ azione: azione }, scope)).then(function (job) {
             waitJob(job.id, function (j) {
@@ -1405,6 +1407,93 @@
                 } }, [icon('check'), 'Applica quello che hai spuntato']));
             });
         }, function (e) { box.innerHTML = ''; box.appendChild(h('div', { class: 'alert alert-warning' }, e.message)); });
+    }
+
+    // «Controlla la serie»: il controllo unico dell'agente (nome giusto, serie sorelle scritte in altro modo, doppioni,
+    // dati degli albi, mancanti). Il risultato resta salvato: si riapre anche dopo aver chiuso la finestra.
+    // La finestra non si chiude col clic fuori né con Esc (solo con «Chiudi»): una ricerca di minuti non si perde per sbaglio.
+    // I plugin possono aggiungere ai mancanti dove trovarli: aggancio «serie.mancanti» ({categoria, serie, numeri}, dopo) -> elemento.
+    function seriesCheck(cat, serie, after) {
+        var box = h('div');
+        modal('Controlla la serie: ' + serie, box, false, false, true);
+        var scope = 'letture/controllo?categoria=' + encodeURIComponent(cat) + '&serie=' + encodeURIComponent(serie);
+        function busy(t) { box.innerHTML = ''; box.appendChild(h('p', {}, t)); box.appendChild(h('div', { class: 'progress progress-sm' }, h('div', { class: 'progress-bar progress-bar-indeterminate' }))); }
+        function start() {
+            busy('L’agente controlla nome, serie simili, doppioni, dati e mancanti: può volerci qualche minuto. Puoi chiudere: il risultato resta qui.');
+            api('POST', 'letture/controllo', { categoria: cat, serie: serie }).then(function (job) { wait(job.id); }, function (e) { box.innerHTML = ''; box.appendChild(h('div', { class: 'alert alert-warning' }, e.message)); });
+        }
+        function wait(id) {
+            busy('L’agente controlla nome, serie simili, doppioni, dati e mancanti: può volerci qualche minuto. Puoi chiudere: il risultato resta qui.');
+            waitJob(id, function () { if (document.body.contains(box)) { load(); } });
+        }
+        function load() {
+            api('GET', scope).then(function (r) {
+                if (r.lavoro) { wait(r.lavoro); return; }
+                if (!r.quando) { start(); return; }
+                draw(r);
+            }, fail);
+        }
+        function sect(title, ico, kids) { return h('div', { class: 'py-2', style: 'border-top:1px solid var(--tblr-border-color)' }, [h('div', { class: 'fw-bold mb-1' }, [icon(ico), ' ', title])].concat(kids)); }
+        function draw(last) {
+            box.innerHTML = '';
+            box.appendChild(h('div', { class: 'hrow small muted mb-2' }, ['Controllo del ' + day(last.quando) + ' ' + new Date(last.quando).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
+                h('button', { class: 'btn btn-sm', onclick: start }, [icon('refresh'), 'Rifai il controllo'])]));
+            if (!last.risultato) { box.appendChild(h('div', { class: 'alert alert-warning' }, 'L’agente non ce l’ha fatta: ' + (last.errore || 'nessuna risposta'))); return; }
+            var r = last.risultato, albi = r.albi || {};
+            function lab(id) { var a = albi[id] || {}; return (a.serie || '') + (a.numero ? ' ' + numLabel(a) : '') + (a.edizione ? ' · ' + a.edizione : ''); }
+            if (r.note) { box.appendChild(h('p', { class: 'small muted' }, r.note)); }
+            // 1. il nome
+            var nm = r.nome || {};
+            box.appendChild(sect('Nome', 'signature', nm.cambia ? [h('div', { class: 'small' }, ['Il nome giusto è ', h('strong', {}, '«' + nm.giusto + '»'), nm.perche ? ': ' + nm.perche : '']),
+                (function () { var out = h('div', { class: 'mt-1' }); return h('div', {}, [h('button', { class: 'btn btn-sm', onclick: function () {
+                    seriesPreview('letture/serie/unisci', { categoria: cat, da: [serie], in: nm.giusto }, out, function (dest) { if (after) { after(dest); } });
+                } }, [icon('edit'), 'Rinomina in «' + nm.giusto + '»']), out]); })()]
+                : [h('div', { class: 'small' }, ['Il nome è giusto.', nm.perche ? ' ' + nm.perche : ''])]));
+            // 2. serie sorelle: la stessa serie scritta in altri modi, con i numeri sparsi in più cartelle
+            var ss = r.stessa_serie || [], dest = nm.cambia ? nm.giusto : serie;
+            box.appendChild(sect('Stessa serie con un altro nome', 'arrows-join', ss.length ? [h('p', { class: 'small' }, 'Queste serie sono la stessa: i loro numeri vanno in «' + dest + '».')].concat(ss.map(function (s) {
+                var out = h('div');
+                return h('div', { class: 'small py-1' }, [h('strong', {}, s.serie), ' (' + s.albi + (s.albi === 1 ? ' albo' : ' albi') + (s.numeri.length ? ': ' + s.numeri.join(', ') : '') + ')',
+                    s.perche ? h('div', { class: 'muted' }, s.perche) : null,
+                    s.gia_presenti.length ? h('div', { class: 'text-warning' }, 'Già presenti anche qui: ' + s.gia_presenti.join(', ') + ' (dopo l’unione sistemali con «Doppioni»)') : null,
+                    h('button', { class: 'btn btn-sm mt-1', onclick: function () { seriesPreview('letture/serie/unisci', { categoria: cat, da: nm.cambia ? [s.serie, serie] : [s.serie], in: dest }, out, function (d) { if (after) { after(d); } }); } }, [icon('arrows-join'), 'Unisci in «' + dest + '»']), out]);
+            })) : [h('div', { class: 'small' }, 'Nessuna altra serie in cartella è questa scritta in un altro modo.')]));
+            // 3. doppioni
+            var dd = r.doppioni || [];
+            box.appendChild(sect('Doppioni', 'copy', dd.length ? dd.map(function (d) {
+                return h('div', { class: 'small' }, [h('strong', {}, 'n. ' + d.numero + (d.edizione ? ' · ' + d.edizione : '') + ': '), d.albi.map(function (a) { return a.file + (a.serie !== serie ? ' (' + a.serie + ')' : ''); }).join(' · ')]);
+            }).concat([h('button', { class: 'btn btn-sm mt-1', onclick: function () { closeModal(); duplicateReadings(cat, after); } }, [icon('copy'), 'Apri «Doppioni»'])]) : [h('div', { class: 'small' }, 'Nessun numero doppio.')]));
+            // 4. dati degli albi
+            var props = r.proposte || [], checks = [];
+            box.appendChild(sect('Dati degli albi', 'checkup-list', props.length ? [h('div', { class: 'tbl-wrap' }, h('table', { class: 'table table-sm' }, [h('thead', {}, h('tr', {}, ['', 'Albo', 'Cosa', 'Proposta', 'Perché'].map(function (x) { return h('th', {}, x); }))),
+                h('tbody', {}, props.map(function (x) {
+                    var a = albi[x.id] || {}, cb = h('input', { type: 'checkbox', class: 'form-check-input' }); cb.checked = true; checks.push([cb, x]);
+                    return h('tr', {}, [h('td', {}, cb), h('td', { class: 'small' }, lab(x.id)), h('td', { class: 'small muted' }, x.campo + (a[x.campo] != null && a[x.campo] !== '' ? ' (ora: ' + a[x.campo] + ')' : '')),
+                        h('td', { class: 'small fw-bold' }, x.valore === '' ? (x.campo === 'edizione' ? 'standard' : '(vuoto)') : x.valore), h('td', { class: 'small' }, x.perche || '')]);
+                }))])),
+                h('button', { class: 'btn btn-primary btn-sm', onclick: function () {
+                    var chain = Promise.resolve(), n = 0;
+                    checks.filter(function (c) { return c[0].checked; }).forEach(function (c) {
+                        var b = { fonte: 'agente' }; b[c[1].campo] = c[1].valore; n++;
+                        chain = chain.then(function () { return api('POST', 'letture/' + c[1].id, b); }).then(function () { c[0].checked = false; c[0].disabled = true; });
+                    });
+                    if (!n) { toast('Non hai spuntato niente'); return; }
+                    chain.then(function () { toast('Applicato a ' + n + (n === 1 ? ' albo' : ' albi')); if (after) { after(); } }, fail);
+                } }, [icon('check'), 'Applica quello che hai spuntato'])] : [h('div', { class: 'small' }, 'I dati degli albi sono a posto.')]));
+            // 5. mancanti
+            var mm = r.mancanti || [], nums = mm.map(Number), plain = nums.every(function (n) { return !isNaN(n) && n === Math.floor(n); });
+            var mk = [h('div', { class: 'hrow small' }, [r.totale ? h('span', { class: 'pill' }, 'uscite: ' + r.totale) : null, r.stato ? h('span', { class: 'pill info' }, r.stato) : null,
+                h('span', {}, mm.length ? 'Mancano: ' + (plain ? ranges(nums) : mm.join(', ')) : 'Non manca niente.')])];
+            (r.dove || []).forEach(function (x) { mk.push(h('div', { class: 'small py-1' }, [h('strong', {}, x.numeri + ': '), x.fonte, x.nota ? ' — ' + x.nota : ''])); });
+            if (mm.length) {
+                mk.push(h('button', { class: 'btn btn-sm mt-1', onclick: function () {
+                    api('POST', 'letture/desideri', { categoria: cat, serie: dest, numeri: mm.map(String) }).then(function () { toast('Mancanti messi nei desideri'); }, fail);
+                } }, [icon('heart-plus'), 'Metti i mancanti nei desideri']));
+                pluginHooks('serie.mancanti', [{ categoria: cat, serie: dest, numeri: mm, sorelle: ss.map(function (s) { return s.serie; }) }, after]).forEach(function (el) { mk.push(el); });
+            }
+            box.appendChild(sect('Mancanti', 'list-search', mk));
+        }
+        load();
     }
 
     // Riferimenti incrociati: il libro o il fumetto di un film (e viceversa), se li hai
@@ -3140,11 +3229,9 @@
                                 api('POST', 'letture/kindle/prepara', { ids: ids }).then(function () { toast('Preparo ' + ids.length + ' albi per il Kindle (lo vedi in Sistema)'); }, fail);
                             } }, [icon('device-tablet'), 'Prepara per Kindle']),
                             h('button', { class: 'btn', onclick: function () { seriesIssues(nome, st.serie, U, function () { lettureView(nome, st.serie); }); } }, [icon('list-numbers'), 'Uscite']),
-                            MENU.agente && perm('amministra') ? menu(Object.keys(COMIC_AGENT).map(function (k) {
-                                return [{ edizione: 'versions', completa: 'list-search', ordine: 'arrows-sort', controlla: 'checkup-list' }[k], COMIC_AGENT[k], function () {
-                                    comicAgent(k, { categoria: nome, serie: st.serie }, allMine, function () { lettureView(nome, st.serie); });
-                                }];
-                            }), 'Agente', h('button', { class: 'btn', type: 'button' }, [icon('wand'), 'Agente'])) : null] });
+                            MENU.agente && perm('amministra') ? h('button', { class: 'btn', title: 'L’agente controlla nome, serie simili, doppioni, dati degli albi e mancanti', onclick: function () {
+                                seriesCheck(nome, st.serie, function (dest) { if (dest && dest !== st.serie) { go('letserie:' + encodeURIComponent(nome + '/' + dest)); } else { lettureView(nome, st.serie); } });
+                            } }, [icon('wand'), 'Controlla la serie']) : null] });
                     var first = allMine.slice().sort(function (a, b) { return (parseFloat(a.numero) || 0) - (parseFloat(b.numero) || 0); })[0];
                     if (first) {
                         apiBlob('letture/' + first.id + '/copertina').then(function (u) { cover.innerHTML = ''; cover.appendChild(h('img', { src: u, alt: '' })); hero.setBg(u); }, function () {});
@@ -7236,6 +7323,7 @@
         //   'menu.gruppi' (menu) -> { gruppo, voci: [[pagina, testo, icona, numero, classe]] }   'menu.voci' (gruppo, menu) -> [[...]]
         //   'guida' (capitolo) -> testo o lista    'letture.cerca' (cosa) -> fn(titolo, dopo)
         //   'letture.azioni' (catalogo, tipo, ricarica) -> elemento per la barra di un catalogo
+        //   'serie.mancanti' ({categoria, serie, numeri, sorelle}, dopo) -> elemento sotto i mancanti di «Controlla la serie»
         aggancio: function (nome, fn) { (PLUGIN_UI.agganci[nome] = PLUGIN_UI.agganci[nome] || []).push(fn); },
         // un gruppo del menù tutto di un plugin, dopo un gruppo di Pinakes («Libreria» o «Configurazione»):
         //   gruppo(nome, { dopo: 'Libreria', permesso, quando(menu) }). Le pagine ci entrano con vista(..., { gruppo: nome }),
