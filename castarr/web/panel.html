@@ -62,7 +62,7 @@
     .modal-c .box > h3:first-child { margin-top: 0; display: flex; justify-content: space-between; align-items: center; }
     .toast-c { position: fixed; bottom: 1.5em; left: 50%; transform: translateX(-50%); background: var(--tblr-bg-surface);
         border: 1px solid var(--tblr-border-color); padding: .7em 1.2em; border-radius: var(--tblr-border-radius);
-        display: none; z-index: 1100; box-shadow: var(--tblr-box-shadow-dropdown); }
+        display: none; z-index: 1400; box-shadow: var(--tblr-box-shadow-dropdown); }   /* sopra il lettore e il player */
     .login { max-width: 26em; margin: 14vh auto; text-align: center; }
     dl { display: grid; grid-template-columns: max-content 1fr; gap: .4em 1.2em; margin: 0; }
     dt { color: var(--tblr-secondary); font-weight: 400; }
@@ -542,8 +542,26 @@
     .r-bars i { display: block; width: 100%; background: var(--tblr-primary, #b5542a); border-radius: 3px 3px 0 0; min-height: 1px; }
     .r-frame { width: 100%; height: 100%; border: 0; background: #fbf7ef; }
     .r-loading { margin: auto; color: #b9b0a0; }
-    .r-progress { flex: 1; height: 4px; background: rgba(255, 255, 255, .12); border-radius: 4px; overflow: hidden; }
+    .r-seek { flex: 1; padding: .55rem 0; cursor: pointer; }
+    .r-progress { height: 4px; background: rgba(255, 255, 255, .12); border-radius: 4px; overflow: hidden; display: flex; }
+    .r-seek:hover .r-progress { height: 7px; }
+    .r-progress.r-rtl { justify-content: flex-end; }
     .r-progress i { display: block; height: 100%; background: var(--yellow); }
+    button.r-count { background: none; border: 0; padding: .1rem .3rem; border-radius: 6px; cursor: pointer; }
+    button.r-count:hover { background: rgba(255, 255, 255, .1); color: #f7f3ea; }
+    .r-btn:disabled { opacity: .4; cursor: default; }
+    .r-top .r-btn { white-space: nowrap; flex: none; }
+    @media (max-width: 1100px) { .r-top .r-btn span { display: none; } .r-top { overflow-x: auto; } }   /* su tablet e telefono solo le icone */
+    .r-goto { right: auto; left: .8rem; min-width: 18rem; display: flex; flex-direction: column; gap: .5rem; }
+    .r-goto div { cursor: default; }
+    .r-goto div:hover { text-decoration: none; }
+    .r-range { width: 100%; accent-color: #e8a23a; }
+    .r-num { width: 5.5rem; background: rgba(0, 0, 0, .35); color: #f7f3ea; border: 1px solid rgba(255, 255, 255, .25); border-radius: 6px; padding: .2rem .4rem; }
+    .reader.r-fs .r-top, .reader.r-fs .r-bottom { position: absolute; left: 0; right: 0; z-index: 4; transition: opacity .3s; background: rgba(0, 0, 0, .6); }
+    .reader.r-fs .r-top { top: 0; }
+    .reader.r-fs .r-bottom { bottom: 0; }
+    .reader.r-fs.idle .r-top, .reader.r-fs.idle .r-bottom { opacity: 0; pointer-events: none; }
+    .reader.r-fs.idle { cursor: none; }
     .prov { display: inline-flex; align-items: center; justify-content: center; height: 34px; min-width: 34px; border-radius: 8px; overflow: hidden;
         background: var(--paper-2); font-size: .72rem; padding: 0 .3rem; }
     .prov img { width: 34px; height: 34px; object-fit: cover; }
@@ -1176,49 +1194,133 @@
     function numLabel(it) { return it.numero ? (/^\d/.test(it.numero) ? 'n. ' + it.numero.replace(/^0+(?=\d)/, '') : it.numero) : ''; }
 
     // Lettore: fumetti a pagine (← →, clic sui lati), libri epub a capitoli. Ricorda dove sei arrivato.
+    // Schermo intero (F), vai a pagina (G o clic sul numero/sulla barra). A due pagine la copertina sta da sola,
+    // le pagine larghe (doppie già unite) pure; «Sposta» (S) stacca o riattacca una pagina per avere 2-3 invece
+    // di 1-2, e lo ricorda per l'albo. Se la prima pagina larga cade dove resterebbe una pagina spaiata prima,
+    // la coppia si sposta da sola.
     function openReader(it, after) {
         api('GET', 'letture/' + it.id + '/lettore').then(function (info) {
             if (!info.totale) { toast(info.modo === 'capitoli' ? 'Non trovo i capitoli di questo epub' : 'Non trovo le pagine di questo file'); return; }
             var pages = info.modo === 'pagine', total = info.totale;
             var pos = Math.min(info.pagina || 0, total - 1), urls = {}, saveT = null, closed = false, doneSaid = !!it.letto;
             var rtl = localStorage.getItem('castarr_rtl') === '1', fit = localStorage.getItem('castarr_fit') || 'altezza';
-            var dbl = pages && localStorage.getItem('castarr_doppia') === '1', lock = null, marksBox = null;
+            var dbl = pages && localStorage.getItem('castarr_doppia') === '1', lock = null, pop = null;
+            var forme = [], manual = info.impaginazione || {}, auto = {}, L = [];
+            var root = document.documentElement, fsOk = !!(root.requestFullscreen || root.webkitRequestFullscreen), fsMine = false, idleT = null;
             function wake() {                     // schermo sempre acceso mentre leggi (dove il browser lo permette)
                 if (closed || document.visibilityState !== 'visible' || !navigator.wakeLock) { return; }
                 navigator.wakeLock.request('screen').then(function (l) { lock = l; }, function () {});
             }
             document.addEventListener('visibilitychange', wake);
+
+            // --- impaginazione: L = elenco delle «viste» ([pagina] o [pagina, pagina]); pos è sempre l'inizio di una vista
+            function wide(i) { return forme[i] != null && forme[i] > 1; }
+            function split(i) {                   // da i parte una nuova coppia (la i-1 non si affianca alla i)
+                if (i <= 1) { return true; }
+                return manual[i] != null ? !!manual[i] : !!auto[i];
+            }
+            function autoLayout() {
+                auto = {};
+                for (var w = 1; w < total; w++) {
+                    if (wide(w)) { if (w % 2 === 0) { auto[2] = true; } break; }   // la prima doppia: coppie in fase con lei
+                }
+            }
+            function relayout() {
+                autoLayout(); L = [];
+                for (var i = 0; i < total;) {
+                    if (dbl && i + 1 < total && !wide(i) && !wide(i + 1) && !split(i + 1)) { L.push([i, i + 1]); i += 2; }
+                    else { L.push([i]); i += 1; }
+                }
+                pos = L[cur()][0];
+            }
+            function cur() {
+                for (var k = 0; k < L.length; k++) { if (pos <= L[k][L[k].length - 1]) { return k; } }
+                return L.length - 1;
+            }
+            function view() { return L[cur()]; }
+            function pair() { return view().length === 2; }
+            function lastShown() { var v = view(); return v[v.length - 1]; }
+            function shiftable() {                // la vista attuale si può spaiare (coppia) o riaccoppiare con la successiva
+                var v = view(), a = v[0];
+                return dbl && a >= 1 && a + 1 < total && !wide(a) && !wide(a + 1);
+            }
+            function shift() {
+                if (!shiftable()) { toast(!dbl ? 'Serve la vista a due pagine' : view()[0] === 0 ? 'La copertina sta sempre da sola' : 'Questa pagina non si può affiancare'); return; }
+                var a = view()[0], t = a + 1, want = !split(t);
+                if (want === !!auto[t]) { delete manual[t]; } else { manual[t] = want; }
+                relayout(); show();
+                toast(want ? 'Pagina ' + (a + 1) + ' da sola: ora ' + (a + 2) + '–' + (a + 3) : 'Affiancate ' + (a + 1) + '–' + (a + 2));
+                api('POST', 'letture/' + it.id + '/impaginazione', { pagina: t, spezza: manual[t] == null ? null : manual[t] }).then(null, fail);
+            }
+            function learn(i, img) {              // la forma di una pagina appena vista: se è larga cambia l'impaginazione
+                if (forme[i] != null || !img.naturalWidth) { return; }
+                forme[i] = img.naturalWidth / img.naturalHeight;
+                if (wide(i) && dbl) { var was = view().join(); relayout(); if (view().join() !== was) { show(); } drawTools(); }
+            }
+
             var ov = h('div', { class: 'reader' + (pages ? '' : ' reader-book') });
-            var counter = h('span', { class: 'r-count' });
+            var counter = h('button', { class: 'r-count', type: 'button', title: 'Vai a ' + (pages ? 'pagina' : 'capitolo') + ' (G)', onclick: function (e) { e.stopPropagation(); gotoBox(); } });
             var bar = h('div', { class: 'r-progress' }, h('i'));
+            var seek = h('div', { class: 'r-seek', title: 'Clicca per saltare lì', onclick: function (e) {
+                e.stopPropagation();
+                var r = bar.getBoundingClientRect(), f = (e.clientX - r.left) / r.width;
+                if (rtl && pages) { f = 1 - f; }
+                goTo(Math.max(0, Math.min(total - 1, Math.floor(f * total))));
+            } }, bar);
             var stage = h('div', { class: 'r-stage' });
             var title = it.tipo === 'libro' ? (it.titolo || it.file) : [it.serie, numLabel(it)].filter(Boolean).join(' ');
             function btn(ic, label, fn) { return h('button', { class: 'r-btn', type: 'button', title: label, onclick: function (e) { e.stopPropagation(); fn(); } }, [icon(ic), h('span', {}, label)]); }
-            var rtlBtn = pages ? btn('arrows-exchange', '', function () { rtl = !rtl; localStorage.setItem('castarr_rtl', rtl ? '1' : '0'); drawTools(); }) : null;
+            var rtlBtn = pages ? btn('arrows-exchange', '', function () { rtl = !rtl; localStorage.setItem('castarr_rtl', rtl ? '1' : '0'); drawTools(); show(); }) : null;
             var fitBtn = pages ? btn('arrows-vertical', '', function () { fit = fit === 'altezza' ? 'larghezza' : 'altezza'; localStorage.setItem('castarr_fit', fit); drawTools(); show(); }) : null;
-            var dblBtn = pages ? btn('book', '', function () { dbl = !dbl; localStorage.setItem('castarr_doppia', dbl ? '1' : '0'); if (dbl && pos > 0 && pos % 2 === 0) { pos -= 1; } drawTools(); show(); }) : null;
+            var dblBtn = pages ? btn('book', '', function () { dbl = !dbl; localStorage.setItem('castarr_doppia', dbl ? '1' : '0'); relayout(); drawTools(); show(); }) : null;
+            var shiftBtn = pages ? btn('switch-horizontal', 'Sposta', shift) : null;
+            var fsBtn = fsOk ? btn('maximize', '', toggleFs) : null;
             var markBtn = btn('bookmark', 'Segnalibro', function () {
                 var nota = prompt('Segnalibro a ' + (pages ? 'pagina ' : 'capitolo ') + (pos + 1) + '. Una nota? (puoi lasciarla vuota)', '');
                 if (nota === null) { return; }
                 api('POST', 'letture/' + it.id + '/segnalibri', { pagina: pos, nota: nota }).then(function () { toast('Segnalibro messo'); }, fail);
             });
+            function closePop() { if (pop) { pop.remove(); pop = null; } }
             var marksBtn = btn('bookmarks', '', function () {
-                if (marksBox) { marksBox.remove(); marksBox = null; return; }
-                marksBox = h('div', { class: 'r-marks', onclick: function (e) { e.stopPropagation(); } }, 'Carico…');
-                ov.appendChild(marksBox);
+                var was = pop && pop._kind === 'segnalibri'; closePop(); if (was) { return; }
+                pop = h('div', { class: 'r-marks', onclick: function (e) { e.stopPropagation(); } }, 'Carico…'); pop._kind = 'segnalibri';
+                var box = pop;
+                ov.appendChild(box);
                 api('GET', 'letture/' + it.id + '/segnalibri').then(function (list) {
-                    if (!marksBox) { return; }
-                    marksBox.innerHTML = '';
-                    if (!list.length) { marksBox.appendChild(h('span', {}, 'Nessun segnalibro: premi «Segnalibro» per metterne uno qui.')); return; }
+                    if (pop !== box) { return; }
+                    box.innerHTML = '';
+                    if (!list.length) { box.appendChild(h('span', {}, 'Nessun segnalibro: premi «Segnalibro» per metterne uno qui.')); return; }
                     list.forEach(function (b) {
-                        marksBox.appendChild(h('div', { onclick: function () { pos = b.pagina; marksBox.remove(); marksBox = null; show(); } }, [
+                        box.appendChild(h('div', { onclick: function () { closePop(); goTo(b.pagina); } }, [
                             h('strong', {}, (pages ? 'p. ' : 'cap. ') + (b.pagina + 1)), h('span', { style: 'flex:1' }, b.nota || ''),
                             h('button', { class: 'r-btn', title: 'Togli', onclick: function (e) { e.stopPropagation();
-                                api('POST', 'letture/' + it.id + '/segnalibri', { pagina: b.pagina, togli: true }).then(function () { marksBox.remove(); marksBox = null; marksBtn.click(); }, fail); } }, icon('x'))]));
+                                api('POST', 'letture/' + it.id + '/segnalibri', { pagina: b.pagina, togli: true }).then(function () { closePop(); marksBtn.click(); }, fail); } }, icon('x'))]));
                     });
                 }, fail);
             });
             marksBtn.title = 'Segnalibri';
+            function gotoBox() {                  // vai a pagina: numero o cursore
+                var was = pop && pop._kind === 'vai'; closePop(); if (was) { return; }
+                var what = pages ? 'pagina' : 'capitolo';
+                var num = h('input', { type: 'number', class: 'r-num', min: 1, max: total, value: pos + 1, inputmode: 'numeric' });
+                var rng = h('input', { type: 'range', class: 'r-range', min: 1, max: total, value: pos + 1 });
+                if (rtl && pages) { rng.style.direction = 'rtl'; }
+                rng.addEventListener('input', function () { num.value = rng.value; });
+                num.addEventListener('input', function () { rng.value = num.value; });
+                function jump() {
+                    var n = parseInt(num.value, 10);
+                    if (!(n >= 1 && n <= total)) { toast('Scegli ' + (pages ? 'una pagina' : 'un capitolo') + ' da 1 a ' + total); num.focus(); return; }
+                    closePop(); goTo(n - 1);
+                }
+                rng.addEventListener('change', jump);
+                num.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); jump(); } });
+                pop = h('div', { class: 'r-marks r-goto', onclick: function (e) { e.stopPropagation(); } }, [
+                    h('strong', {}, 'Vai a ' + what), rng,
+                    h('div', {}, [num, h('span', { class: 'r-count' }, 'di ' + total), h('span', { style: 'flex:1' }),
+                        h('button', { class: 'r-btn', type: 'button', onclick: jump }, [icon('arrow-right'), h('span', {}, 'Vai')])])]);
+                pop._kind = 'vai';
+                ov.appendChild(pop); num.focus(); num.select();
+            }
             var comicArchive = pages && it.tipo === 'fumetto' && !/\.pdf$/i.test(it.file || '');
             var pageMenu = pages ? menu([
                 ['photo', 'Usa questa pagina come copertina', function () {
@@ -1227,20 +1329,54 @@
                 comicArchive ? ['photo-off', 'È una pagina-banner: mai come copertina, in nessun albo', function () {
                     if (!confirm('Bloccare questa pagina (pagina ' + (pos + 1) + ') come banner? Nessun albo la userà più come copertina.')) { return; }
                     api('POST', 'letture/' + it.id + '/banner', { pagina: pos }).then(function (r) { toast('Bloccata (pagine-banner: ' + r.bloccate + ')'); }, fail);
-                }] : false
+                }] : false,
+                ['switch-horizontal', 'Abbinamento delle pagine: torna all’automatico', function () {
+                    if (!Object.keys(manual).length) { toast('L’abbinamento è già quello automatico'); return; }
+                    manual = {}; relayout(); show(); drawTools();
+                    api('POST', 'letture/' + it.id + '/impaginazione', { ripristina: true }).then(function () { toast('Abbinamento automatico'); }, fail);
+                }]
             ], 'Pagina', h('button', { class: 'r-btn', type: 'button', title: 'Pagina' }, [icon('photo'), h('span', {}, 'Pagina')])) : null;
             function drawTools() {
                 if (rtlBtn) { rtlBtn.lastChild.textContent = rtl ? 'da destra (manga)' : 'da sinistra'; }
                 if (fitBtn) { fitBtn.lastChild.textContent = fit === 'altezza' ? 'pagina intera' : 'larghezza'; fitBtn.firstChild.className = 'ti ti-' + (fit === 'altezza' ? 'arrows-vertical' : 'arrows-horizontal'); }
                 if (dblBtn) { dblBtn.lastChild.textContent = dbl ? 'due pagine' : 'una pagina'; }
+                if (shiftBtn) {
+                    shiftBtn.style.display = dbl ? '' : 'none';
+                    shiftBtn.disabled = !shiftable();
+                    var a = view()[0];
+                    shiftBtn.title = !shiftable() ? 'Sposta l’abbinamento delle pagine (qui non si può)' : pair()
+                        ? 'Lascia da sola la pagina ' + (a + 1) + ' e affianca ' + (a + 2) + '–' + (a + 3) + ' (S). Resta per questo albo.'
+                        : 'Affianca le pagine ' + (a + 1) + '–' + (a + 2) + ' (S). Resta per questo albo.';
+                }
+                if (fsBtn) { var on = !!fsEl(); fsBtn.firstChild.className = 'ti ti-' + (on ? 'minimize' : 'maximize'); fsBtn.title = on ? 'Esci dallo schermo intero (F)' : 'Schermo intero (F)'; }
             }
-            ov.appendChild(h('div', { class: 'r-top' }, [h('strong', { class: 'r-title' }, title), counter, h('span', { style: 'flex:1' }), markBtn, marksBtn, pageMenu, dblBtn, rtlBtn, fitBtn,
-                btn('x', 'Chiudi', close)]));
+            ov.appendChild(h('div', { class: 'r-top' }, [h('strong', { class: 'r-title' }, title), counter, h('span', { style: 'flex:1' }), markBtn, marksBtn, pageMenu, dblBtn, shiftBtn, rtlBtn, fitBtn,
+                fsBtn, btn('x', 'Chiudi', close)]));
             ov.appendChild(stage);
-            ov.appendChild(h('div', { class: 'r-bottom' }, [btn('chevron-left', pages ? '' : 'Capitolo prima', function () { go(rtl ? 1 : -1); }), bar,
+            ov.appendChild(h('div', { class: 'r-bottom' }, [btn('chevron-left', pages ? '' : 'Capitolo prima', function () { go(rtl ? 1 : -1); }), seek,
                 btn('chevron-right', pages ? '' : 'Capitolo dopo', function () { go(rtl ? -1 : 1); })]));
             document.body.appendChild(ov);
             document.body.style.overflow = 'hidden';
+
+            // --- schermo intero: tutta la pagina (così menu e avvisi restano visibili); le barre spariscono da sole
+            function fsEl() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+            function toggleFs() {
+                if (!fsOk) { toast('Questo browser non permette lo schermo intero'); return; }
+                if (fsEl()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+                fsMine = true;
+                var p = (root.requestFullscreen || root.webkitRequestFullscreen).call(root);
+                if (p && p.then) { p.then(null, function () { fsMine = false; toast('Il browser non ha permesso lo schermo intero'); }); }
+            }
+            function bars(on) {
+                clearTimeout(idleT);
+                ov.classList.toggle('idle', !on);
+                if (on && fsEl()) { idleT = setTimeout(function () { if (!pop && !document.querySelector('.menu-float')) { ov.classList.add('idle'); } }, 2500); }
+            }
+            function onFs() { if (closed) { return; } if (!fsEl()) { fsMine = false; } ov.classList.toggle('r-fs', !!fsEl()); bars(true); drawTools(); }
+            document.addEventListener('fullscreenchange', onFs);
+            document.addEventListener('webkitfullscreenchange', onFs);
+            ov.addEventListener('mousemove', function (e) { if (fsEl() && (e.movementX || e.movementY)) { bars(true); } });
+
             function blob(i) {
                 if (!urls[i]) { urls[i] = apiBlob('letture/' + it.id + '/pagina/' + i); }
                 return urls[i];
@@ -1254,29 +1390,25 @@
                     api('POST', 'letture/' + it.id, body).then(null, function () {});
                 }, 600);
             }
-            function pair() { return dbl && pos > 0 && pos + 1 < total; }
-            function lastShown() { return pair() ? pos + 1 : pos; }
             function show() {
-                counter.textContent = (pages ? 'pagina ' : 'capitolo ') + (pos + 1) + (pair() ? '–' + (pos + 2) : '') + ' di ' + total;
+                closePop();
+                var v = view();
+                counter.textContent = (pages ? 'pagina ' : 'capitolo ') + (v[0] + 1) + (v.length > 1 ? '–' + (v[1] + 1) : '') + ' di ' + total;
                 bar.firstChild.style.width = Math.round(100 * (lastShown() + 1) / total) + '%';
+                bar.classList.toggle('r-rtl', rtl && pages);
                 if (pages) {
-                    var img = h('img', { class: 'r-page r-fit-' + fit, alt: '' });
                     stage.innerHTML = ''; stage.appendChild(h('div', { class: 'r-loading' }, 'Carico...'));
-                    var my = pos;
-                    if (pair()) {                       // due pagine affiancate (da destra a sinistra coi manga)
-                        var img2 = h('img', { class: 'r-page r-fit-' + fit, alt: '' });
-                        Promise.all([blob(pos), blob(pos + 1)]).then(function (u) {
-                            if (my !== pos || closed) { return; }
-                            img.src = u[0]; img2.src = u[1];
-                            stage.innerHTML = ''; stage.appendChild(h('div', { class: 'r-dbl' }, rtl ? [img2, img] : [img, img2])); stage.scrollTop = 0;
-                        }, function (e) { if (my === pos) { stage.innerHTML = ''; stage.appendChild(h('div', { class: 'r-loading' }, e.message)); } });
-                        if (pos + 2 < total) { blob(pos + 2); }
-                        if (pos + 3 < total) { blob(pos + 3); }
-                    } else {
-                        blob(pos).then(function (u) { if (my !== pos || closed) { return; } img.src = u; stage.innerHTML = ''; stage.appendChild(img); stage.scrollTop = 0; },
-                            function (e) { if (my === pos) { stage.innerHTML = ''; stage.appendChild(h('div', { class: 'r-loading' }, e.message)); } });
-                        if (pos + 1 < total) { blob(pos + 1); }          // la prossima è già pronta
-                    }
+                    var my = v.join();
+                    var imgs = v.map(function (i) { var im = h('img', { class: 'r-page r-fit-' + fit, alt: '' }); im.onload = function () { learn(i, im); }; return im; });
+                    Promise.all(v.map(blob)).then(function (u) {
+                        if (my !== view().join() || closed) { return; }
+                        imgs.forEach(function (im, k) { im.src = u[k]; });
+                        stage.innerHTML = '';
+                        // due pagine affiancate (da destra a sinistra coi manga)
+                        stage.appendChild(imgs.length > 1 ? h('div', { class: 'r-dbl' }, rtl ? [imgs[1], imgs[0]] : imgs) : imgs[0]);
+                        stage.scrollTop = 0;
+                    }, function (e) { if (my === view().join()) { stage.innerHTML = ''; stage.appendChild(h('div', { class: 'r-loading' }, e.message)); } });
+                    for (var n = lastShown() + 1; n <= lastShown() + (dbl ? 2 : 1) && n < total; n++) { blob(n); }    // le prossime sono già pronte
                     Object.keys(urls).forEach(function (k) { if (Math.abs(k - pos) > 3) { urls[k].then(function (u) { URL.revokeObjectURL(u); }, function () {}); delete urls[k]; } });
                 } else {
                     stage.innerHTML = ''; stage.appendChild(h('div', { class: 'r-loading' }, 'Carico...'));
@@ -1289,35 +1421,52 @@
                         stage.innerHTML = ''; stage.appendChild(fr);
                     }, function (e) { stage.innerHTML = ''; stage.appendChild(h('div', { class: 'r-loading' }, e.message)); });
                 }
+                drawTools();
                 save();
             }
             function go(d) {
-                if (dbl) { d = d > 0 ? (pos === 0 ? 1 : 2) : (pos <= 2 ? -pos : -2); if (d === 0) { d = -1; } }
-                var n = pos + d;
-                if (n < 0) { toast(pages ? 'Sei alla prima pagina' : 'Sei al primo capitolo'); return; }
-                if (n >= total) { toast(pages ? 'Fine dell’albo' : 'Fine del libro'); return; }
-                pos = n; show();
+                var k = cur() + d;
+                if (k < 0) { toast(pages ? 'Sei alla prima pagina' : 'Sei al primo capitolo'); return; }
+                if (k >= L.length) { toast(pages ? 'Fine dell’albo' : 'Fine del libro'); return; }
+                pos = L[k][0]; show();
             }
+            function goTo(i) { pos = Math.max(0, Math.min(total - 1, i)); pos = view()[0]; show(); }
             function key(e) {
-                if (e.key === 'Escape') { close(); }
+                if (/^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || '')) {     // nel «vai a pagina»: le frecce restano al campo
+                    if (e.key === 'Escape') { closePop(); e.preventDefault(); e.stopPropagation(); }
+                    return;
+                }
+                var plain = !e.altKey && !e.ctrlKey && !e.metaKey, k = (e.key || '').toLowerCase();
+                if (e.key === 'Escape') { if (pop) { closePop(); } else if (fsEl() && fsMine) { toggleFs(); } else { close(); } }
                 else if (e.key === 'ArrowRight' || (pages && e.key === ' ')) { go(rtl ? -1 : 1); }
                 else if (e.key === 'ArrowLeft') { go(rtl ? 1 : -1); }
-                else if (e.key === 'Home') { pos = 0; show(); }
-                else if (e.key === 'End') { pos = total - 1; show(); }
+                else if (e.key === 'Home') { goTo(0); }
+                else if (e.key === 'End') { goTo(total - 1); }
+                else if (plain && k === 'f' && fsOk) { toggleFs(); }
+                else if (plain && k === 'g') { gotoBox(); }
+                else if (plain && k === 's' && pages && dbl) { shift(); }
                 else { return; }
                 e.preventDefault(); e.stopPropagation();
             }
             if (pages) {
                 stage.addEventListener('click', function (e) {
-                    var r = stage.getBoundingClientRect(), left = e.clientX - r.left < r.width / 3;
-                    go(left ? (rtl ? 1 : -1) : (rtl ? -1 : 1));
+                    var r = stage.getBoundingClientRect(), x = (e.clientX - r.left) / r.width;
+                    if (pop) { closePop(); return; }
+                    if (fsEl() && x >= 1 / 3 && x <= 2 / 3) { bars(ov.classList.contains('idle')); return; }   // a schermo intero il centro mostra o nasconde le barre
+                    go(x < 1 / 3 ? (rtl ? 1 : -1) : (rtl ? -1 : 1));
                 });
+            } else {
+                stage.addEventListener('click', closePop);
             }
             document.addEventListener('keydown', key, true);
             function close() {
                 closed = true;
                 document.removeEventListener('keydown', key, true);
                 document.removeEventListener('visibilitychange', wake);
+                document.removeEventListener('fullscreenchange', onFs);
+                document.removeEventListener('webkitfullscreenchange', onFs);
+                clearTimeout(idleT);
+                if (fsMine && fsEl()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); }
                 if (lock) { lock.release().then(null, function () {}); }
                 clearTimeout(saveT);
                 api('POST', 'letture/' + it.id, { pagina: pos }).then(null, function () {});
@@ -1325,7 +1474,15 @@
                 ov.remove(); document.body.style.overflow = '';
                 if (after) { after(); }
             }
-            drawTools(); show(); wake();
+            relayout(); drawTools(); show(); wake();
+            if (pages) {                          // le forme delle pagine: le doppie unite vanno da sole
+                api('GET', 'letture/' + it.id + '/forme').then(function (r) {
+                    if (closed) { return; }
+                    (r.forme || []).forEach(function (f, i) { if (f != null) { forme[i] = f; } });
+                    var was = view().join(); relayout(); drawTools();
+                    if (view().join() !== was) { show(); }
+                }, function () {});
+            }
         }, fail);
     }
 

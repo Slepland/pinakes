@@ -2837,7 +2837,22 @@ class App(PanelMixin):
             if method == "GET" and rest[1:] == ["lettore"]:
                 if row["formato"] == "epub":
                     return 200, {"modo": "capitoli", "totale": len(self.reader.chapters(row)), "pagina": row["pagina_letta"] or 0}
-                return 200, {"modo": "pagine", "totale": len(self.reader.pages(row)), "pagina": row["pagina_letta"] or 0}
+                from castarr import letture_diario
+                return 200, {"modo": "pagine", "totale": len(self.reader.pages(row)), "pagina": row["pagina_letta"] or 0,
+                             "impaginazione": letture_diario.layout(db, lid)}
+            if method == "GET" and rest[1:] == ["forme"]:              # pagine larghe per il lettore a due pagine
+                if row["formato"] == "epub":
+                    return 200, {"forme": []}
+                return 200, {"forme": self.reader.shapes(row)}
+            if method == "POST" and rest[1:] == ["impaginazione"]:
+                from castarr import letture_diario
+                data = _json(body)
+                if data.get("ripristina"):
+                    return 200, letture_diario.reset_layout(db, lid)
+                try:
+                    return 200, letture_diario.set_layout(db, lid, int(data.get("pagina") or 0), data.get("spezza"))
+                except (ValueError, TypeError) as e:
+                    raise ApiError(400, str(e)) from e
             if method == "GET" and len(rest) == 3 and rest[1] == "pagina" and rest[2].isdigit():
                 got = self.reader.page(row, int(rest[2]))
                 if not got:
