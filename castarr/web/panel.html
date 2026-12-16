@@ -386,6 +386,9 @@
         font-family: var(--font-display); font-weight: 800; letter-spacing: -.02em; color: var(--ink); }
     h4, .h4 { font-weight: 700; }
     .page-title { font-size: 2rem; line-height: 1.05; letter-spacing: -.03em; }
+    .page-pretitle a.crumb { color: inherit; text-decoration: none; border-bottom: 1px dotted currentColor; }
+    .page-pretitle a.crumb:hover { border-bottom-style: solid; }
+    .page-pretitle .crumb-sep { opacity: .6; }
     .page-pretitle { font-size: .75rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); }
     a { color: var(--accent); }
     /* menu a sinistra: carta più scura, voce attiva in inchiostro */
@@ -2893,7 +2896,8 @@
             if (current !== myTab) { return; }
             box.innerHTML = '';
             box.appendChild(readingNav(d));
-            setPageTitle(d.categoria || (d.tipo === 'libro' ? 'Libri' : 'Fumetti'), d.tipo === 'libro' ? (d.titolo || d.file) : [d.serie || '', numLabel(d)].join(' ').trim());
+            setPageTitle([[d.categoria || (d.tipo === 'libro' ? 'Libri' : 'Fumetti'), d.categoria ? 'let:' + encodeURIComponent(d.categoria) : null],
+                d.tipo !== 'libro' && d.serie ? [d.serie, 'letserie:' + encodeURIComponent(d.categoria + '/' + d.serie)] : null], d.tipo === 'libro' ? (d.titolo || d.file) : [d.serie || '', numLabel(d)].join(' ').trim());
             var art = h('div', { class: 'poster sheet-cover' }, d.tipo === 'libro' ? '📖' : '📚');
             apiBlob('letture/' + d.id + '/copertina').then(function (u) { art.innerHTML = ''; art.appendChild(h('img', { src: u, style: 'width:100%;height:100%;object-fit:cover' })); }, function () {});
             var fields = d.tipo === 'libro' ? [['titolo', 'Titolo'], ['autore', 'Autore'], ['serie', 'Serie'], ['numero', 'Numero nella serie'], ['editore', 'Editore'], ['anno', 'Anno'], ['ordine', 'Ordine di lettura (nella serie)']]
@@ -3027,7 +3031,7 @@
             var nRead = all.filter(function (x) { return x.letto; }).length, nGoing = all.filter(reading).length;
             var seriesMode = comics && !!openSerie;            // pagina di una serie: niente riepilogo del catalogo
             var heroBox = h('div');
-            if (seriesMode) { main.appendChild(heroBox); setPageTitle(nome, openSerie); }
+            if (seriesMode) { main.appendChild(heroBox); setPageTitle([[nome, 'let:' + encodeURIComponent(nome)]], openSerie); }
             if (!seriesMode) main.appendChild(h('div', { class: 'stats mb-3' }, [
                 statCard(comics ? 'books' : 'user', Object.keys(series).length, comics ? 'serie' : 'autori', ''),
                 statCard(comics ? 'book-2' : 'book', all.length, comics ? 'albi' : 'libri', size ? gbText(size) : ''),
@@ -4386,10 +4390,26 @@
         hero.setBg = function (u) { bg.style.backgroundImage = 'url("' + u + '")'; };
         return hero;
     }
+    // pre: testo, oppure il percorso per tornare indietro [[testo, pagina], ...] (la pagina null = solo testo),
+    // uguale per fumetti, libri, serie e film: «Fumetti › Tex», un clic torna alla pagina di sopra
     function setPageTitle(pre, title) {
-        document.getElementById('pagePre').textContent = pre;
+        var el = document.getElementById('pagePre');
+        el.innerHTML = '';
+        if (Array.isArray(pre)) {
+            pre.filter(Boolean).forEach(function (c, i) {
+                if (i) { el.appendChild(h('span', { class: 'crumb-sep' }, ' › ')); }
+                el.appendChild(c[1] ? h('a', { href: '#' + c[1], class: 'crumb', title: 'Torna a ' + c[0], onclick: function (e) { e.preventDefault(); go(c[1]); } }, c[0]) : h('span', {}, c[0]));
+            });
+        } else {
+            el.textContent = pre;
+        }
         document.getElementById('pageTitle').textContent = title;
         document.getElementById('pageHelp').textContent = '';
+    }
+    // il catalogo video di un titolo (se ce l'ha), altrimenti tutte le serie o tutti i film
+    function videoCrumb(tipo, d) {
+        var nome = d.categoria_info && d.categoria_info.nome;
+        return nome ? [nome, 'lib:' + encodeURIComponent(nome)] : [tipo === 'film' ? 'Film' : 'Serie', 'lib:' + (tipo === 'film' ? '__film' : '__serie')];
     }
     // Sotto la parte in cima di film e serie: voto, liste, link alle fonti, dove si guarda, fumetti e libri collegati
     function titleExtras(tipo, id, d, sk, title) {
@@ -4403,7 +4423,7 @@
         Promise.all([api('GET', 'titolo?tipo=film&id=' + id), api('GET', 'scheda?tipo=film&trakt_id=' + id).then(null, function () { return {}; })]).then(function (r) {
             if (current !== myTab) { return; }
             var d = r[0], sk = r[1], title = d.titolo_locale || d.titolo;
-            setPageTitle('Film' + (d.categoria_info && d.categoria_info.nome ? ' · ' + d.categoria_info.nome : ''), title);
+            setPageTitle([videoCrumb('film', d)], title);
             main.innerHTML = '';
             function reload() { filmPage(id); }
             var facts = [d.anno, sk.durata ? sk.durata + ' min' : null, (sk.generi || []).slice(0, 3).join(', '), sk.voto ? '★ ' + sk.voto : null,
@@ -4432,7 +4452,7 @@
             if (current !== myTab) { return; }
             var d = r[0], s = r[1], sk = r[2];
             var title = d.titolo_locale || d.titolo;
-            setPageTitle('Serie' + (d.categoria_info && d.categoria_info.nome ? ' · ' + d.categoria_info.nome : ''), title);
+            setPageTitle([videoCrumb('serie', d)], title);
             main.innerHTML = '';
             var eps = s.episodi.slice().sort(function (a, b) { return (a.stagione === 0) - (b.stagione === 0) || a.stagione - b.stagione || a.episodio - b.episodio; });
             function code(e) { return 'S' + ('0' + e.stagione).slice(-2) + 'E' + ('0' + e.episodio).slice(-2); }
