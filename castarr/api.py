@@ -2574,6 +2574,28 @@ class App(PanelMixin):
                 job.dettagli = r
                 job.message = f"spostati {r['spostati']}" + (f", problemi {len(r['errori'])}" if r["errori"] else "")
             return 202, self.worker.submit("sposta", f"sistema i file di «{serie or nome}»", go).as_dict()
+        if method == "POST" and rest == ["controllo", "rinomina"]:   # i file col nome sbagliato (i dati sono giusti)
+            from castarr import letture_controllo
+            data = _json(body)
+            nome, serie = str(data.get("categoria") or ""), str(data.get("serie") or "")
+            with self.db() as db:
+                try:
+                    p = letture_controllo.rinomina_file(db, self.settings, nome, serie, data.get("ids") or [], bool(data.get("applica")))
+                except ValueError as e:
+                    raise ApiError(400, str(e)) from e
+            if not data.get("applica"):
+                return 200, p
+            if not p["sposta"]:
+                raise ApiError(400, "niente da rinominare")
+
+            def go_ren(job, moves=p["sposta"], roots=p["cartelle"]):
+                from castarr import letture_identita, letture_ordina
+                with self.db() as db:
+                    r = letture_ordina.apply(db, moves, roots, progress=lambda m: setattr(job, "message", m))
+                    letture_identita.export(db, self.settings, nome)
+                job.dettagli = r
+                job.message = f"rinominati {r['spostati']}" + (f", problemi {len(r['errori'])}" if r["errori"] else "")
+            return 202, self.worker.submit("sposta", f"rinomina i file di «{serie}»", go_ren).as_dict()
         if rest == ["controllo"]:                                # «Controlla la serie»: il controllo unico dell'agente
             from castarr import letture_controllo
             data = _json(body) if method == "POST" else {}
@@ -2590,12 +2612,22 @@ class App(PanelMixin):
             if running:
                 return 202, running.as_dict()
             with self.db() as db:
+                if "indicazione" in data or data.get("azzera_indicazioni"):   # parli con l'agente: la tua correzione vale da qui in poi
+                    ind = letture_controllo.indicazioni(db, nome, serie, data.get("indicazione"), bool(data.get("azzera_indicazioni")))
+                else:
+                    ind = (letture_controllo.ultimo(db, nome, serie) or {}).get("indicazioni") or []
                 try:
                     req = letture_controllo.richiesta(db, nome, serie)
                 except ValueError as e:
                     raise ApiError(404, str(e)) from e
+                if ind:
+                    req["testo"] = letture_controllo.testo_indicazioni(ind)
 
             def go_check(job, req=req):
+                job.message = "guardo le copertine"
+                with self.db() as db:                            # le copertine contano più del nome del file
+                    req["copertine"] = letture_controllo.copertine(db, self.settings, req)
+                job.message = "l'agente controlla la serie"
                 try:
                     res = agente_mod.fumetti(self.settings, "verifica", req)
                 except Exception as e:  # noqa: BLE001

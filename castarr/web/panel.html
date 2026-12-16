@@ -1420,9 +1420,9 @@
         function scopeUrl() { return 'letture/controllo?categoria=' + encodeURIComponent(cat) + '&serie=' + encodeURIComponent(serie); }
         function merged(dest) { if (dest) { serie = dest; } if (after) { after(dest); } load(); }
         function busy(t) { box.innerHTML = ''; box.appendChild(h('p', {}, t)); box.appendChild(h('div', { class: 'progress progress-sm' }, h('div', { class: 'progress-bar progress-bar-indeterminate' }))); }
-        function start() {
+        function start(extra) {
             busy('L’agente controlla nome, serie simili, doppioni, dati e mancanti: può volerci qualche minuto. Puoi chiudere: il risultato resta qui.');
-            api('POST', 'letture/controllo', { categoria: cat, serie: serie }).then(function (job) { wait(job.id); }, function (e) { box.innerHTML = ''; box.appendChild(h('div', { class: 'alert alert-warning' }, e.message)); });
+            api('POST', 'letture/controllo', Object.assign({ categoria: cat, serie: serie }, extra || {})).then(function (job) { wait(job.id); }, function (e) { box.innerHTML = ''; box.appendChild(h('div', { class: 'alert alert-warning' }, e.message)); });
         }
         function wait(id) {
             busy('L’agente controlla nome, serie simili, doppioni, dati e mancanti: può volerci qualche minuto. Puoi chiudere: il risultato resta qui.');
@@ -1440,7 +1440,18 @@
             box.innerHTML = '';
             var t = document.querySelector('#modalBox h3'); if (t && t.firstChild && t.firstChild.nodeType === 3) { t.firstChild.nodeValue = 'Controlla la serie: ' + serie; }
             box.appendChild(h('div', { class: 'hrow small muted mb-2' }, ['Controllo del ' + day(last.quando) + ' ' + new Date(last.quando).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
-                h('button', { class: 'btn btn-sm', onclick: start }, [icon('refresh'), 'Rifai il controllo'])]));
+                h('button', { class: 'btn btn-sm', onclick: function () { start(); } }, [icon('refresh'), 'Rifai il controllo'])]));
+            // parlare con l'agente: un'indicazione («il 12 è uno speciale», «Almanacco Paura è un'altra testata») e si rifà il
+            // controllo tenendone conto; le indicazioni restano e valgono anche per i controlli dopo, finché non le togli
+            var ind = last.indicazioni || [], say = h('textarea', { class: 'form-control form-control-sm', rows: 2, placeholder: 'Se l’agente ha sbagliato, diglielo: es. «Almanacco Paura è un’altra testata», «il file 002 bis è il n. 3», «la serie ha 30 uscite»' });
+            box.appendChild(sect('Parla con l’agente', 'message-circle', [
+                ind.length ? h('div', { class: 'small mb-1' }, [h('div', { class: 'muted' }, 'Gli hai già detto:'), h('ul', { class: 'mb-1' }, ind.map(function (t) { return h('li', {}, t); }))]) : null,
+                say,
+                h('div', { class: 'hrow mt-1' }, [h('button', { class: 'btn btn-sm btn-primary', onclick: function () {
+                    if (!say.value.trim()) { toast('Scrivi cosa deve sapere l’agente'); say.focus(); return; }
+                    start({ indicazione: say.value.trim() });
+                } }, [icon('send'), 'Rifai il controllo con questa indicazione']),
+                    ind.length ? h('button', { class: 'btn btn-sm', onclick: function () { start({ azzera_indicazioni: true }); } }, [icon('eraser'), 'Dimentica le indicazioni e rifai']) : null])]));
             if (!last.risultato) { box.appendChild(h('div', { class: 'alert alert-warning' }, 'L’agente non ce l’ha fatta: ' + (last.errore || 'nessuna risposta'))); return; }
             var r = last.risultato, albi = r.albi || {};
             function lab(id) { var a = albi[id] || {}; return (a.serie || '') + (a.numero ? ' ' + numLabel(a) : '') + (a.edizione ? ' · ' + a.edizione : ''); }
@@ -1483,6 +1494,36 @@
                     if (!n) { toast('Non hai spuntato niente'); return; }
                     chain.then(function () { toast('Applicato a ' + n + (n === 1 ? ' albo' : ' albi')); if (after) { after(); } }, fail);
                 } }, [icon('check'), 'Applica quello che hai spuntato'])] : [h('div', { class: 'small' }, 'I dati degli albi sono a posto.')]));
+            // 4b. file col nome sbagliato: i dati sono giusti (li conferma la copertina), si rinomina il file dai dati
+            var rn = r.rinomina || [];
+            if (rn.length) {
+                var rnOut = h('div', { class: 'mt-1' }), rnChecks = [];
+                box.appendChild(sect('Nomi dei file sbagliati', 'file-pencil', [h('p', { class: 'small' }, 'Per l’agente qui i dati sono giusti (li conferma la copertina) e sbaglia il nome del file: si rinomina il file dai dati, come in «Sistema i file».'),
+                    h('div', { class: 'tbl-wrap' }, h('table', { class: 'table table-sm' }, [h('thead', {}, h('tr', {}, ['', 'Albo', 'File', 'Perché'].map(function (x) { return h('th', {}, x); }))),
+                        h('tbody', {}, rn.map(function (x) {
+                            var cb = h('input', { type: 'checkbox', class: 'form-check-input' }); cb.checked = true; rnChecks.push([cb, x.id]);
+                            return h('tr', {}, [h('td', {}, cb), h('td', { class: 'small' }, lab(x.id)), h('td', { class: 'small muted' }, (albi[x.id] || {}).file || ''), h('td', { class: 'small' }, x.perche || '')]);
+                        }))])),
+                    h('button', { class: 'btn btn-sm', onclick: function () {
+                        var ids = rnChecks.filter(function (c) { return c[0].checked; }).map(function (c) { return c[1]; });
+                        if (!ids.length) { toast('Non hai spuntato niente'); return; }
+                        var body = { categoria: cat, serie: serie, ids: ids };
+                        rnOut.innerHTML = ''; rnOut.appendChild(h('span', { class: 'small muted' }, 'Calcolo…'));
+                        api('POST', 'letture/controllo/rinomina', body).then(function (p) {
+                            rnOut.innerHTML = '';
+                            rnOut.appendChild(h('div', { class: 'small muted', style: 'max-height:9rem;overflow:auto' }, p.sposta.map(function (m) { return h('div', {}, m.da.split('/').pop() + ' → ' + m.a.split('/').pop()); })));
+                            (p.restano || []).forEach(function (x) { rnOut.appendChild(h('div', { class: 'small text-warning' }, x.file + ': ' + x.perche)); });
+                            if (!p.sposta.length) { return; }
+                            rnOut.appendChild(h('button', { class: 'btn btn-primary btn-sm mt-1', onclick: function (e) {
+                                e.currentTarget.disabled = true;
+                                api('POST', 'letture/controllo/rinomina', Object.assign({ applica: true }, body)).then(function (j) {
+                                    toast('Rinomino ' + p.sposta.length + ' file');
+                                    waitJob(j.id, function (x) { toast(x.messaggio || x.stato); if (after) { after(); } if (document.body.contains(box)) { load(); } });
+                                }, fail);
+                            } }, [icon('check'), 'Rinomina ' + p.sposta.length + (p.sposta.length === 1 ? ' file' : ' file')]));
+                        }, function (e) { rnOut.innerHTML = ''; rnOut.appendChild(h('div', { class: 'alert alert-warning small' }, e.message)); });
+                    } }, [icon('file-pencil'), 'Anteprima dei nomi nuovi']), rnOut]));
+            }
             // 5. mancanti
             var mm = r.mancanti || [], nums = mm.map(Number), plain = nums.every(function (n) { return !isNaN(n) && n === Math.floor(n); });
             var mk = [h('div', { class: 'hrow small' }, [r.totale ? h('span', { class: 'pill' }, 'uscite: ' + r.totale) : null, r.stato ? h('span', { class: 'pill info' }, r.stato) : null,
