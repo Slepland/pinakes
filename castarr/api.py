@@ -2525,6 +2525,23 @@ class App(PanelMixin):
                         info = letture_diario.series_info(db, cat).get(serie) or {}
                     return 200, info
             raise ApiError(404, "percorso sconosciuto")
+        if rest == ["edizioni"]:                           # le edizioni di una serie: originale, numerazione, nome
+            from castarr import letture_edizioni
+            data = _json(body) if method == "POST" else {}
+            cat, serie = q.get("categoria") or data.get("categoria") or "", q.get("serie") or data.get("serie") or ""
+            with self.db() as db:
+                if method == "GET":
+                    return 200, letture_edizioni.of(db, cat, serie)
+                try:
+                    num, pos = data.get("numerazione"), data.get("posizione")
+                    return 200, letture_edizioni.update(
+                        db, cat, serie, str(data.get("nome") or ""), originale=bool(data.get("originale")) or None,
+                        numerazione=None if num is None else str(num), posizione=None if pos is None else int(pos),
+                        nuovo_nome=None if data.get("nuovo_nome") is None else str(data.get("nuovo_nome")))
+                except KeyError as e:
+                    raise ApiError(404, "edizione sconosciuta") from e
+                except ValueError as e:
+                    raise ApiError(400, str(e)) from e
         if rest and rest[0] == "serie":                    # issue #6: rinominare, unire, spostare albi
             from castarr import letture_serie
             data = _json(body) if method == "POST" else {}
@@ -3576,6 +3593,13 @@ class App(PanelMixin):
             if it["serie"]:
                 mine |= set(tag_series.get(f"{nome}/{it['serie']}", []))
             it["scaffali"] = sorted(mine, key=str.lower)
+        with self.db() as db:                         # le edizioni come righe: originale e numerazione
+            from castarr import letture_edizioni
+            editions = letture_edizioni.all_of(db, nome)
+        for s, eds in list(by_edition.items()):       # le intercambiabili contano insieme all'originale
+            grp = [e for e in letture_edizioni.interchangeable(editions.get(s, [])) if e in eds]
+            if len(grp) > 1:
+                by_edition[s] = {grp[0]: [n for e in grp for n in eds[e]], **{e: v for e, v in eds.items() if e not in grp}}
         missing, missing_ed = {}, {}
         for s, eds in by_edition.items():
             if len(eds) == 1:
@@ -3589,7 +3613,7 @@ class App(PanelMixin):
                 missing[s] = sorted({x for m in per.values() for x in m})
         nexts = {s: n for s, eds in by_edition.items() if len(eds) == 1 and (n := letture_diario.next_issue(by_series[s], info.get(s)))}
         return {"categoria": nome, "tipo": letture.KINDS[cats[nome]["tipo"]], "cartella": cats[nome]["cartella"],
-                "elementi": items, "mancanti": missing, "mancanti_edizioni": missing_ed, "uscite": info,
+                "elementi": items, "mancanti": missing, "mancanti_edizioni": missing_ed, "uscite": info, "edizioni": editions,
                 "desideri": {w["serie"]: w["numeri"] for w in wish}, "nuove_uscite": fresh,
                 "prossimi": nexts, "in_arrivo": arriving,
                 "scaffali_serie": {k.split("/", 1)[1]: v for k, v in tag_series.items() if k.startswith(nome + "/")}}

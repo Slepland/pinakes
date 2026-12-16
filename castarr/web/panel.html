@@ -3616,17 +3616,64 @@
                         return h('div', { class: 'tiles' }, cells.map(function (c) { return c.el; }));
                     };
                     if (edOrder.length < 2) { body.appendChild(tiles(mine, miss[st.serie])); return; }
-                    edOrder.sort(function (a, b) { return (a === '') - (b === '') || a.localeCompare(b, 'it'); });
+                    // le edizioni come righe: l'originale prima, poi le altre in ordine di preferenza
+                    var edInfo = {};
+                    ((r.edizioni || {})[st.serie] || []).forEach(function (e) { edInfo[e.nome] = e; });
+                    edOrder.sort(function (a, b) {
+                        var x = edInfo[a] || {}, y = edInfo[b] || {};
+                        return (!!y.originale - !!x.originale) || ((x.posizione || 0) - (y.posizione || 0)) || (a === '') - (b === '') || a.localeCompare(b, 'it');
+                    });
+                    var edGroup = edOrder.filter(function (e) { var x = edInfo[e] || {}; return x.originale || x.numerazione === 'intercambiabile'; });
+                    if (edGroup.length < 2) { edGroup = []; }
                     var mEd = (r.mancanti_edizioni || {})[st.serie] || {};
                     // edizioni come schede (come le stagioni delle serie)
                     var curEd = edOrder.indexOf(st.edizione) >= 0 ? st.edizione : edOrder[0];
                     var edChips = h('div', { class: 'sp-seasons' }), edBody = h('div');
+                    function setEd(e, what) {
+                        api('POST', 'letture/edizioni', Object.assign({ categoria: nome, serie: st.serie, nome: e }, what))
+                            .then(function () { lettureView(nome, st.serie); }, function (err) { toast(err.message || String(err)); });
+                    }
+                    function edTools(e) {                // originale e numerazione dell'edizione aperta
+                        var x = edInfo[e] || {}, row = h('div', { class: 'd-flex flex-wrap gap-2 align-items-center small mb-2' });
+                        if (x.originale) {
+                            row.appendChild(h('span', { class: 'pill', title: 'L’edizione di riferimento della serie' }, 'Originale'));
+                        } else if (!perm('amministra')) {
+                            row.appendChild(h('span', { class: 'pill' }, x.numerazione === 'intercambiabile' ? 'Numeri come l’originale' : 'Numeri diversi dall’originale'));
+                        }
+                        if (perm('amministra')) {
+                            if (!x.originale) {
+                                var sel = h('select', { class: 'form-select', style: 'max-width:22rem', title: 'Intercambiabile: il n. 22 è lo stesso del n. 22 dell’originale e si legge al posto suo. Diversa: i numeri non corrispondono (es. 22 = 44-45).',
+                                    onchange: function () { setEd(e, { numerazione: sel.value }); } },
+                                    [['intercambiabile', 'Si legge al posto dell’originale (stessi numeri)'], ['diversa', 'Numerazione diversa: niente scambio']].map(function (o) {
+                                        return h('option', { value: o[0], selected: x.numerazione === o[0] ? 'selected' : null }, o[1]);
+                                    }));
+                                row.appendChild(sel);
+                                row.appendChild(h('button', { class: 'btn', onclick: function () { setEd(e, { originale: true }); } }, [icon('star'), 'Rendi originale']));
+                            }
+                        }
+                        return row;
+                    }
                     function drawEd() {
                         edChips.innerHTML = ''; edBody.innerHTML = '';
                         edOrder.forEach(function (e) {
+                            var x = edInfo[e] || {}, tag = x.originale ? 'originale · ' : (edGroup.indexOf(e) >= 0 ? 'intercambiabile · ' : '');
                             edChips.appendChild(h('button', { class: e === curEd ? 'on' : '', onclick: function () { curEd = e; st.edizione = e; drawEd(); } },
-                                [e || 'Edizione non specificata', h('small', {}, eds[e].length + (mEd[e] ? ' · mancano ' + mEd[e].length : ''))]));
+                                [e || 'Edizione non specificata', h('small', {}, tag + eds[e].length + (mEd[e] ? ' · mancano ' + mEd[e].length : ''))]));
                         });
+                        edBody.appendChild(edTools(curEd));
+                        if (edGroup[0] === curEd) {          // i numeri che mancano qui e ci sono in un'edizione intercambiabile
+                            var mineN = {}, alt = {};
+                            eds[curEd].forEach(function (it) { mineN[numKey(it)] = 1; });
+                            edGroup.slice(1).forEach(function (e) {
+                                (eds[e] || []).forEach(function (it) { var k = numKey(it); if (!mineN[k] && k === Math.floor(k) && !(k in alt)) { alt[k] = e; } });
+                            });
+                            var byEd = {};
+                            Object.keys(alt).forEach(function (k) { (byEd[alt[k]] = byEd[alt[k]] || []).push(+k); });
+                            Object.keys(byEd).forEach(function (e) {
+                                var ns = byEd[e].sort(function (a, b) { return a - b; });
+                                edBody.appendChild(h('div', { class: 'small mb-2' }, [h('span', { class: 'pill' }, 'da leggere in ' + (e || 'Edizione non specificata')), ' ', ranges(ns)]));
+                            });
+                        }
                         if (mEd[curEd]) { edBody.appendChild(h('div', { class: 'small mb-2' }, [h('span', { class: 'pill warn' }, 'mancano ' + mEd[curEd].length), ' ', ranges(mEd[curEd])])); }
                         edBody.appendChild(tiles(eds[curEd], mEd[curEd], curEd));
                     }
