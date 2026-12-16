@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from castarr import letture, letture_diario
+from castarr import letture, letture_diario, letture_edizioni
 
 GIORNI = 60                      # una serie letta negli ultimi 60 giorni propone il prossimo albo
 NASCOSTI = "letture:continua_nascosti"     # {"cat|serie" o "id:N": iso}: tolti da «Continua a leggere»
@@ -61,15 +61,24 @@ def items(db, categoria: str | None = None, now: datetime | None = None) -> list
         seen.add(k)
         if (hidden.get(k) or "") >= r["finito_il"]:
             continue                                 # tolta da qui: torna se leggi qualcosa della serie dopo
-        rows = db.conn.execute("SELECT * FROM letture WHERE categoria = ? AND serie = ? AND letto = 0 AND pagina_letta = 0",
-                               (r["categoria"], r["serie"])).fetchall()
-        after = [x for x in rows if _order(x) > _order(r)]
-        ed = r["edizione"] if "edizione" in r.keys() else None
-        same = [x for x in after if (x["edizione"] if "edizione" in x.keys() else None) == ed]
-        nxt = min(same or after, key=_order, default=None)
+        nxt = _next(db, r)
         if nxt is not None:
             out.append(_item(nxt, True, r["finito_il"]))
     return out
+
+
+def _next(db, r):
+    """Il prossimo albo da leggere dopo r: della sua edizione, o di un'edizione intercambiabile con la sua (l'originale
+    prima, poi le ristampe) se la serie ne ha; i numeri già letti in un'altra edizione del gruppo si saltano."""
+    rows = db.conn.execute("SELECT * FROM letture WHERE categoria = ? AND serie = ?", (r["categoria"], r["serie"])).fetchall()
+    grp = letture_edizioni.group(db, r["categoria"], r["serie"], r["edizione"])
+    mine = [x for x in rows if letture_edizioni.nome(x["edizione"]) in grp]
+    done = letture_edizioni.read_numbers(mine, grp) if len(grp) > 1 else set()
+    todo = [x for x in mine if not x["letto"] and not x["pagina_letta"]
+            and not (x["numero"] and letture_edizioni.numkey(x["numero"]) in done)]
+    if len(grp) > 1:
+        todo = letture_edizioni.merged(todo, grp)
+    return min((x for x in todo if _order(x) > _order(r)), key=_order, default=None)
 
 
 def act(db, lid: int, azione: str) -> dict:
@@ -104,7 +113,8 @@ def _brief(r) -> dict:
 
 def neighbours(db, lid: int) -> dict:
     """I collegamenti rapidi della pagina di un albo: il precedente e il successivo nella serie (stessa edizione, se
-    la serie ne ha più d'una), il primo e l'ultimo, il primo non letto. Senza serie: niente."""
+    la serie ne ha più d'una, o le edizioni intercambiabili con la sua), il primo e l'ultimo, il primo non letto.
+    Senza serie: niente."""
     r = db.conn.execute("SELECT * FROM letture WHERE id = ?", (lid,)).fetchone()
     if r is None:
         raise KeyError("lettura sconosciuta")
@@ -114,10 +124,15 @@ def neighbours(db, lid: int) -> dict:
         return out
     rows = db.conn.execute("SELECT * FROM letture WHERE categoria = ? AND serie = ?", (r["categoria"], r["serie"])).fetchall()
     ed = r["edizione"] if "edizione" in r.keys() else None
-    same = [x for x in rows if (x["edizione"] if "edizione" in x.keys() else None) == ed]
+    grp = letture_edizioni.group(db, r["categoria"], r["serie"], ed)
+    same = [x for x in rows if letture_edizioni.nome(x["edizione"]) in grp]
+    done = letture_edizioni.read_numbers(same, grp) if len(grp) > 1 else set()
+    if len(grp) > 1:                              # edizioni intercambiabili: un albo per numero, l'originale prima
+        same = letture_edizioni.merged(same, grp, r)
     rows = sorted(same or rows, key=_order)
     i = next(k for k, x in enumerate(rows) if x["id"] == r["id"])
-    unread = next((x for x in rows if not x["letto"] and x["id"] != r["id"]), None)
+    unread = next((x for x in rows if not x["letto"] and x["id"] != r["id"]
+                   and not (x["numero"] and letture_edizioni.numkey(x["numero"]) in done)), None)
     out.update({"albi": len(rows), "posizione": i + 1, "edizione": ed,
                 "precedente": _brief(rows[i - 1]) if i > 0 else None,
                 "successivo": _brief(rows[i + 1]) if i + 1 < len(rows) else None,

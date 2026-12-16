@@ -142,6 +142,19 @@ CREATE TABLE IF NOT EXISTS letture_eventi (
     valore INTEGER
 );
 CREATE INDEX IF NOT EXISTS letture_eventi_quando ON letture_eventi (quando);
+-- edizioni di una serie a fumetti: una riga per (catalogo, serie, nome); nome '' = l'edizione senza nome.
+-- originale: quella di riferimento (una per serie). numerazione: intercambiabile = il n. 22 è la stessa storia del
+-- n. 22 dell'originale (si legge al posto suo), diversa = numeri raggruppati in un altro modo (niente scambio).
+CREATE TABLE IF NOT EXISTS edizioni (
+    id          INTEGER PRIMARY KEY,
+    categoria   TEXT NOT NULL,
+    serie       TEXT NOT NULL,
+    nome        TEXT NOT NULL DEFAULT '',
+    originale   INTEGER NOT NULL DEFAULT 0,
+    numerazione TEXT NOT NULL DEFAULT 'diversa',
+    posizione   INTEGER NOT NULL DEFAULT 0,      -- ordine di preferenza fra le intercambiabili (più basso = prima)
+    UNIQUE (categoria, serie, nome)
+);
 CREATE TABLE IF NOT EXISTS visti_profilo (
     profilo INTEGER NOT NULL,           -- il profilo dell'utente (castarr/profili.py)
     tipo    TEXT NOT NULL,              -- film | episodio
