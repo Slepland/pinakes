@@ -2590,10 +2590,16 @@ class App(PanelMixin):
             if running:
                 return 202, running.as_dict()
             with self.db() as db:
+                if "indicazione" in data or data.get("azzera_indicazioni"):   # parli con l'agente: la tua correzione vale da qui in poi
+                    ind = letture_controllo.indicazioni(db, nome, serie, data.get("indicazione"), bool(data.get("azzera_indicazioni")))
+                else:
+                    ind = (letture_controllo.ultimo(db, nome, serie) or {}).get("indicazioni") or []
                 try:
                     req = letture_controllo.richiesta(db, nome, serie)
                 except ValueError as e:
                     raise ApiError(404, str(e)) from e
+                if ind:
+                    req["testo"] = letture_controllo.testo_indicazioni(ind)
 
             def go_check(job, req=req):
                 try:

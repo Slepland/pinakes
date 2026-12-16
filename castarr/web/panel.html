@@ -1420,9 +1420,9 @@
         function scopeUrl() { return 'letture/controllo?categoria=' + encodeURIComponent(cat) + '&serie=' + encodeURIComponent(serie); }
         function merged(dest) { if (dest) { serie = dest; } if (after) { after(dest); } load(); }
         function busy(t) { box.innerHTML = ''; box.appendChild(h('p', {}, t)); box.appendChild(h('div', { class: 'progress progress-sm' }, h('div', { class: 'progress-bar progress-bar-indeterminate' }))); }
-        function start() {
+        function start(extra) {
             busy('L’agente controlla nome, serie simili, doppioni, dati e mancanti: può volerci qualche minuto. Puoi chiudere: il risultato resta qui.');
-            api('POST', 'letture/controllo', { categoria: cat, serie: serie }).then(function (job) { wait(job.id); }, function (e) { box.innerHTML = ''; box.appendChild(h('div', { class: 'alert alert-warning' }, e.message)); });
+            api('POST', 'letture/controllo', Object.assign({ categoria: cat, serie: serie }, extra || {})).then(function (job) { wait(job.id); }, function (e) { box.innerHTML = ''; box.appendChild(h('div', { class: 'alert alert-warning' }, e.message)); });
         }
         function wait(id) {
             busy('L’agente controlla nome, serie simili, doppioni, dati e mancanti: può volerci qualche minuto. Puoi chiudere: il risultato resta qui.');
@@ -1440,7 +1440,18 @@
             box.innerHTML = '';
             var t = document.querySelector('#modalBox h3'); if (t && t.firstChild && t.firstChild.nodeType === 3) { t.firstChild.nodeValue = 'Controlla la serie: ' + serie; }
             box.appendChild(h('div', { class: 'hrow small muted mb-2' }, ['Controllo del ' + day(last.quando) + ' ' + new Date(last.quando).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
-                h('button', { class: 'btn btn-sm', onclick: start }, [icon('refresh'), 'Rifai il controllo'])]));
+                h('button', { class: 'btn btn-sm', onclick: function () { start(); } }, [icon('refresh'), 'Rifai il controllo'])]));
+            // parlare con l'agente: un'indicazione («il 12 è uno speciale», «Almanacco Paura è un'altra testata») e si rifà il
+            // controllo tenendone conto; le indicazioni restano e valgono anche per i controlli dopo, finché non le togli
+            var ind = last.indicazioni || [], say = h('textarea', { class: 'form-control form-control-sm', rows: 2, placeholder: 'Se l’agente ha sbagliato, diglielo: es. «Almanacco Paura è un’altra testata», «il file 002 bis è il n. 3», «la serie ha 30 uscite»' });
+            box.appendChild(sect('Parla con l’agente', 'message-circle', [
+                ind.length ? h('div', { class: 'small mb-1' }, [h('div', { class: 'muted' }, 'Gli hai già detto:'), h('ul', { class: 'mb-1' }, ind.map(function (t) { return h('li', {}, t); }))]) : null,
+                say,
+                h('div', { class: 'hrow mt-1' }, [h('button', { class: 'btn btn-sm btn-primary', onclick: function () {
+                    if (!say.value.trim()) { toast('Scrivi cosa deve sapere l’agente'); say.focus(); return; }
+                    start({ indicazione: say.value.trim() });
+                } }, [icon('send'), 'Rifai il controllo con questa indicazione']),
+                    ind.length ? h('button', { class: 'btn btn-sm', onclick: function () { start({ azzera_indicazioni: true }); } }, [icon('eraser'), 'Dimentica le indicazioni e rifai']) : null])]));
             if (!last.risultato) { box.appendChild(h('div', { class: 'alert alert-warning' }, 'L’agente non ce l’ha fatta: ' + (last.errore || 'nessuna risposta'))); return; }
             var r = last.risultato, albi = r.albi || {};
             function lab(id) { var a = albi[id] || {}; return (a.serie || '') + (a.numero ? ' ' + numLabel(a) : '') + (a.edizione ? ' · ' + a.edizione : ''); }

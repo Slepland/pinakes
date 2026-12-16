@@ -185,9 +185,35 @@ def esito(req: dict, res: dict) -> dict:
 
 
 def salva(db, categoria: str, serie: str, risultato: dict | None, errore: str | None = None) -> dict:
-    v = {"quando": datetime.now(UTC).isoformat(timespec="seconds"), "risultato": risultato, "errore": errore}
+    prima = db.get_json(key(categoria, serie)) or {}
+    v = {"quando": datetime.now(UTC).isoformat(timespec="seconds"), "risultato": risultato, "errore": errore,
+         "indicazioni": prima.get("indicazioni") or []}
     db.set_json(key(categoria, serie), v)
     return v
+
+
+MAX_INDICAZIONI = 20
+
+
+def indicazioni(db, categoria: str, serie: str, nuova: str | None = None, azzera: bool = False) -> list[str]:
+    """Le indicazioni che hai dato all'agente per questa serie («il n. 12 è uno speciale», «Almanacco Paura è un'altra
+    testata»...): restano col controllo e valgono anche per quelli dopo, finché non le togli."""
+    v = db.get_json(key(categoria, serie)) or {}
+    lst = [] if azzera else list(v.get("indicazioni") or [])
+    t = (nuova or "").strip()[:1000]
+    if t and t not in lst:
+        lst = (lst + [t])[-MAX_INDICAZIONI:]
+    v["indicazioni"] = lst
+    db.set_json(key(categoria, serie), v)
+    return lst
+
+
+def testo_indicazioni(lst: list[str]) -> str | None:
+    """Le indicazioni come le legge l'agente (campo «testo» della richiesta)."""
+    if not lst:
+        return None
+    return ("Indicazioni di chi usa Pinakes, che conosce la sua collezione: valgono più delle tue deduzioni e del web; "
+            "se una contraddice quello che trovi, seguila e spiegalo nelle note.\n- " + "\n- ".join(lst))
 
 
 def ultimo(db, categoria: str, serie: str) -> dict | None:
