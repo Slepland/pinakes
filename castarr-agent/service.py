@@ -224,7 +224,7 @@ class H(BaseHTTPRequestHandler):
         b=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(code)
         self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
-        if self.path=="/salute": return self._send(200,{"ok":True,"modello":MODEL,"provider":["anthropic",*llm.BASE_URLS],"agenti":list(AGENTI)})
+        if self.path=="/salute": return self._send(200,{"ok":True,"modello":MODEL,"provider":["anthropic",*llm.BASE_URLS],"agenti":list(AGENTI),"fumetti":list(AZIONI_FUMETTI)})
         if self.path.startswith("/prompt/"):
             if not KEY or not hmac.compare_digest(self.headers.get("X-Api-Key",""),KEY): return self._send(401,{"errore":"chiave non valida"})
             name=self.path.split("/")[-1]
