@@ -2451,6 +2451,33 @@ class App(PanelMixin):
                     raise ApiError(404, "lettura sconosciuta") from e
                 except ValueError as e:
                     raise ApiError(400, str(e)) from e
+        if method == "POST" and rest in (["scaffali", "agente"], ["scaffali", "applica"]):   # serie sparse negli scaffali
+            from castarr import letture_scaffali as ls, scaffali
+            data = _json(body)
+            cat = str(data.get("categoria") or "")
+            if rest[1] == "applica":
+                with self.db() as db:
+                    try:
+                        return 200, ls.apply(db, cat, data.get("voci") or [])
+                    except (ValueError, scaffali.ScaffaleError) as e:
+                        raise ApiError(400, str(e)) from e
+            if not agente_mod.attivo(self.settings):
+                raise ApiError(409, "l'agente non è configurato")
+            with self.db() as db:
+                try:
+                    req = ls.agent_request(db, cat, data.get("nota"))
+                except ValueError as e:
+                    raise ApiError(400, str(e)) from e
+            if not req["libreria"]:
+                raise ApiError(400, "nessuna serie sparsa: sono già tutte negli scaffali")
+
+            def go_shelves(job, cat=cat, req=req):
+                answer = agente_mod.fumetti(self.settings, "riordina", req)
+                with self.db() as db2:
+                    found = ls.agent_proposals(db2, cat, answer)
+                job.dettagli = {"proposte": found}
+                job.message = (f"{len(found)} proposte" if len(found) != 1 else "1 proposta") if found else "nessuna proposta"
+            return 202, self.worker.submit("riconosci", f"agente: serie di «{cat}» negli scaffali", go_shelves).as_dict()
         if method == "GET" and rest == ["vicini"]:          # pagina di un albo: precedente, successivo, primo da leggere
             from castarr import letture_continua
             with self.db() as db:
@@ -2810,7 +2837,22 @@ class App(PanelMixin):
             if method == "GET" and rest[1:] == ["lettore"]:
                 if row["formato"] == "epub":
                     return 200, {"modo": "capitoli", "totale": len(self.reader.chapters(row)), "pagina": row["pagina_letta"] or 0}
-                return 200, {"modo": "pagine", "totale": len(self.reader.pages(row)), "pagina": row["pagina_letta"] or 0}
+                from castarr import letture_diario
+                return 200, {"modo": "pagine", "totale": len(self.reader.pages(row)), "pagina": row["pagina_letta"] or 0,
+                             "impaginazione": letture_diario.layout(db, lid)}
+            if method == "GET" and rest[1:] == ["forme"]:              # pagine larghe per il lettore a due pagine
+                if row["formato"] == "epub":
+                    return 200, {"forme": []}
+                return 200, {"forme": self.reader.shapes(row)}
+            if method == "POST" and rest[1:] == ["impaginazione"]:
+                from castarr import letture_diario
+                data = _json(body)
+                if data.get("ripristina"):
+                    return 200, letture_diario.reset_layout(db, lid)
+                try:
+                    return 200, letture_diario.set_layout(db, lid, int(data.get("pagina") or 0), data.get("spezza"))
+                except (ValueError, TypeError) as e:
+                    raise ApiError(400, str(e)) from e
             if method == "GET" and len(rest) == 3 and rest[1] == "pagina" and rest[2].isdigit():
                 got = self.reader.page(row, int(rest[2]))
                 if not got:
