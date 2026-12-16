@@ -191,4 +191,38 @@ def salva(db, categoria: str, serie: str, risultato: dict | None, errore: str | 
 
 
 def ultimo(db, categoria: str, serie: str) -> dict | None:
-    return db.get_json(key(categoria, serie))
+    """L'ultimo controllo, senza le proposte già applicate (il dato dell'albo è già quello proposto) né gli albi spariti."""
+    v = db.get_json(key(categoria, serie))
+    r = (v or {}).get("risultato")
+    if r and r.get("proposte"):
+        ids = sorted({int(p["id"]) for p in r["proposte"]})
+        marks = ",".join("?" * len(ids))
+        rows = {x["id"]: x for x in db.conn.execute(f"SELECT * FROM letture WHERE id IN ({marks})", ids)}
+        r["proposte"] = [p for p in r["proposte"] if p["id"] in rows and str(rows[p["id"]][p["campo"]] or "") != p["valore"]]
+    return v
+
+
+def dopo_unione(db, categoria: str, sorgenti: list[str], dest: str) -> None:
+    """Dopo una rinomina o un'unione l'ultimo controllo resta: passa al nome nuovo e toglie quello che è fatto
+    (il nome giusto, le serie sorelle già unite), così le altre proposte restano da applicare."""
+    for s in sorgenti:
+        v = db.get_json(key(categoria, s))
+        if v and v.get("risultato") and not db.get_json(key(categoria, dest)):
+            db.set_json(key(categoria, dest), v)
+        if v is not None:
+            db.conn.execute("DELETE FROM kv WHERE key = ?", (key(categoria, s),))
+    v = db.get_json(key(categoria, dest))
+    r = (v or {}).get("risultato")
+    if not r:
+        db.commit()
+        return
+    r["serie"] = dest
+    nome = r.get("nome") or {}
+    nome["attuale"] = dest
+    nome["cambia"] = bool(nome.get("giusto")) and nome["giusto"] != dest
+    r["nome"] = nome
+    r["stessa_serie"] = [x for x in r.get("stessa_serie") or [] if x.get("serie") not in sorgenti and x.get("serie") != dest]
+    for a in list((r.get("albi") or {}).values()) + [x for d in r.get("doppioni") or [] for x in d.get("albi") or []]:
+        if a.get("serie") in sorgenti:
+            a["serie"] = dest
+    db.set_json(key(categoria, dest), v)
