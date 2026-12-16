@@ -403,6 +403,13 @@
     .nav-group .ti { font-size: .9rem; transition: transform .15s; }
     .nav-group.closed .ti { transform: rotate(-90deg); }
     #nav li.g-hidden { display: none; }
+    .hub-tabs { display: flex; gap: .15rem; overflow-x: auto; border-bottom: 1px solid var(--line); margin: 0 0 1.1rem; scrollbar-width: thin; }
+    .hub-tab { display: flex; align-items: center; gap: .4rem; padding: .55rem .85rem; white-space: nowrap; cursor: pointer; color: var(--ink-3);
+        border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 500; text-decoration: none; }
+    .hub-tab:hover { color: var(--ink); text-decoration: none; }
+    .hub-tab.active { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
+    .hub-tab.active .ti { color: var(--accent-strong); }
+    .hub-tab .nav-badge { margin-left: .2rem; }
     .nav-badge { background: var(--accent-soft); color: var(--accent-strong); }
     .navbar-vertical .nav-item.active .nav-badge { background: var(--yellow); color: var(--ink); }
     .nav-badge.warn { background: #f7e2bf; color: #8a4b06; }
@@ -733,7 +740,7 @@
             </div>
         </div>
         <div class="page-body">
-            <div class="container-xl"><div id="pauseBar"></div><main id="main"></main></div>
+            <div class="container-xl"><div id="pauseBar"></div><nav class="hub-tabs" id="hubTabs" style="display:none"></nav><main id="main"></main></div>
         </div>
     </div>
 </div>
@@ -7912,7 +7919,7 @@
         return x && pluginGroup(x.gruppo) ? x : null;
     }
     // i gruppi dei plugin dopo un gruppo di Pinakes: pagine, voci e sezioni delle impostazioni; vuoti = non si vedono
-    function pluginGroupsAfter(dopo, group, link, sections) {
+    function pluginGroupsAfter(dopo, sections, fn) {
         PLUGIN_UI.gruppi.forEach(function (g) {
             if (g.dopo !== dopo || !pluginGroup(g.nome)) { return; }
             var items = pluginNavItems(g.nome);
@@ -7921,17 +7928,15 @@
                 .sort(function (a, b) { return a.o - b.o || a.i - b.i; }).map(function (x) { return x.a; });
             items = items.concat(secs);
             if (!items.length) { return; }
-            group(g.nome);
-            items.forEach(function (a) { link.apply(null, a); });
+            fn(g, items);
         });
     }
     // i gruppi tutti di un plugin con l'aggancio «menu.gruppi» (menu) -> { gruppo, voci } o lista, se non sono già un gruppo dichiarato
-    function pluginNavGroups(group, link) {
+    function pluginNavGroups(fn) {
         pluginHooks('menu.gruppi', [MENU]).forEach(function (gs) {
             [].concat(gs).forEach(function (g) {
                 if (!g || !(g.voci || []).length || PLUGIN_UI.gruppi.some(function (x) { return x.nome === g.gruppo; })) { return; }
-                group(g.gruppo);
-                g.voci.forEach(function (x) { link.apply(null, x); });
+                fn(g.gruppo, g.voci.map(function (x) { return x.slice(0, 5); }));
             });
         });
     }
@@ -9276,7 +9281,7 @@
         function a(href, text) { return h('a', { href: href, target: '_blank', rel: 'noopener' }, text); }
         return h('div', { class: 'alert alert-info', id: 'hcHowto', style: 'display:block;scroll-margin-top:7rem' }, [
             h('h4', { class: 'mb-2' }, [icon('key'), ' Come avere il token di Hardcover']),
-            h('p', { class: 'small mb-2' }, 'Hardcover è un sito gratuito per lettori, simile a Goodreads. Con il token Pinakes mostra in «Per te → Letture consigliate» le tue liste e altri libri degli autori che leggi, e nella scheda di un libro «Cerca i dati» propone titolo, autore, serie, anno e trama. Pinakes legge soltanto: sul tuo account Hardcover non scrive niente.'),
+            h('p', { class: 'small mb-2' }, 'Hardcover è un sito gratuito per lettori, simile a Goodreads. Con il token Pinakes mostra in «Scopri → Letture consigliate» le tue liste e altri libri degli autori che leggi, e nella scheda di un libro «Cerca i dati» propone titolo, autore, serie, anno e trama. Pinakes legge soltanto: sul tuo account Hardcover non scrive niente.'),
             h('ol', { class: 'small mb-2', style: 'padding-left:1.2rem' }, [
                 h('li', { class: 'mb-2' }, ['Crea un account gratuito su ', a('https://hardcover.app', 'hardcover.app'), ' (o entra, se ce l’hai già).']),
                 h('li', { class: 'mb-2' }, ['Apri la pagina ', a('https://hardcover.app/account/api', 'Hardcover API'), ' del tuo account (dal sito: Impostazioni dell’account → Hardcover API).']),
@@ -9462,7 +9467,7 @@
         current = tab;
         location.hash = tab;
         timers.forEach(clearTimeout); timers = [];
-        document.querySelectorAll('#nav .nav-item').forEach(function (li) { li.classList.toggle('active', li.dataset.tab === tab); });
+        document.querySelectorAll('#nav .nav-item').forEach(function (li) { li.classList.toggle('active', li.dataset.hub ? hubOf(tab) === li.dataset.hub : li.dataset.tab === tab); });
         var route = resolveRoute(tab);
         refreshTopSearch();
         var pg = route[1];
@@ -9470,6 +9475,7 @@
         document.getElementById('pageTitle').textContent = pg[1];
         var help = document.getElementById('pageHelp'), full = (typeof pg[2] === 'function' ? pg[2]() : pg[2]) || '', cut = full.indexOf('. ');
         help.innerHTML = '';
+        drawHubTabs();
         if (cut > 0 && cut < full.length - 2) {
             var rest = h('span', { style: 'display:none' }, full.slice(cut + 1));
             help.appendChild(document.createTextNode(full.slice(0, cut + 1)));
@@ -9608,7 +9614,46 @@
         document.getElementById('loginErr').textContent = msg || '';
     }
 
+    // le voci del menù con le schede: nome -> { icona, voci: [[pagina, testo, icona, numero, classe]] }, pagina -> nome
+    var HUBS = {}, HUB_OF = {};
+    function tabKey(t) {
+        try { t = decodeURIComponent(t || ''); } catch (e) { t = t || ''; }
+        return /^imp:/.test(t) ? 'imp:' + sectionOf(t.slice(4)) : t;          // i vecchi nomi delle sezioni
+    }
+    // il nome nel menù: i gruppi «Configurazione …» dei plugin si chiamano come la voce di Pinakes, «Impostazioni …»
+    function hubLabel(name) { return name.replace(/^Configurazione /, 'Impostazioni '); }
+    function hubOf(t) { var n = HUB_OF[tabKey(t)]; return n && HUBS[n] && HUBS[n].voci.length > 1 ? n : null; }
+    // dove porta la voce: l'ultima scheda aperta di quella voce, se c'è ancora, se no la prima
+    function hubTarget(name) {
+        var last = null, voci = HUBS[name].voci;
+        try { last = localStorage.getItem('castarr_scheda_' + name); } catch (e) { last = null; }
+        return voci.some(function (a) { return tabKey(a[0]) === tabKey(last); }) ? last : voci[0][0];
+    }
+    // le schede in cima alla pagina, se la pagina è in una voce con più schede
+    function drawHubTabs() {
+        var box = document.getElementById('hubTabs');
+        if (!box) { return; }
+        box.innerHTML = '';
+        var name = hubOf(current);
+        box.style.display = name ? '' : 'none';
+        if (!name) { return; }
+        try { localStorage.setItem('castarr_scheda_' + name, current); } catch (e) { /* niente */ }
+        document.getElementById('pagePre').textContent = hubLabel(name);
+        HUBS[name].voci.forEach(function (a) {
+            var on = tabKey(a[0]) === tabKey(current);
+            box.appendChild(h('a', { class: 'hub-tab' + (on ? ' active' : ''), 'data-tab': a[0], onclick: function () { go(a[0]); } }, [
+                h('i', { class: 'ti ti-' + (a[2] || 'point') }), h('span', {}, a[1]),
+                a[3] ? h('span', { class: 'nav-badge ' + (a[4] || '') }, a[3]) : null]));
+        });
+        var act = box.querySelector('.hub-tab.active');
+        if (act && act.scrollIntoView && box.scrollWidth > box.clientWidth) { box.scrollLeft = act.offsetLeft - 16; }
+    }
     function drawNav() {
+        HUBS = {}; HUB_OF = {};
+        drawNavItems();
+        drawHubTabs();
+    }
+    function drawNavItems() {
         var nav = document.getElementById('nav');
         nav.innerHTML = '';
         refreshTopSearch();
@@ -9645,6 +9690,25 @@
             });
         }
         function link(tab, label, ic, badge, cls) { nav.appendChild(item(ic, label, function () { go(tab); }, tab, badge, cls)); }
+        // una voce con più pagine (schede); con una pagina sola è una voce normale, con il nome della pagina
+        function hub(name, ic, items) {
+            items = (items || []).filter(Boolean);
+            if (!items.length) { return; }
+            HUBS[name] = { icona: ic, voci: items };
+            items.forEach(function (a) { HUB_OF[tabKey(a[0])] = name; });
+            if (items.length === 1) { link.apply(null, items[0]); return; }
+            var tot = 0, warn = false;
+            // sulla voce solo i numeri delle cose da sistemare (quelli arancioni), non i conti delle schede
+            items.forEach(function (a) { var n = parseInt(a[3], 10); if (n > 0 && a[4] === 'warn') { tot += n; } });
+            var li = item(ic, hubLabel(name), function () { go(hubTarget(name)); }, null, tot || null, 'warn');
+            li.dataset.hub = name;
+            li.classList.toggle('active', hubOf(current) === name);
+            nav.appendChild(li);
+        }
+        // i gruppi dichiarati dai plugin dopo un gruppo di Pinakes: una voce con le loro pagine e sezioni come schede
+        function pluginHubsAfter(dopo, sections) {
+            pluginGroupsAfter(dopo, sections, function (g, items) { hub(g.nome, g.icona || items[0][2] || 'puzzle', items); });
+        }
         if (SETUP === null) { return; }      // stato del primo avvio non ancora letto: il menu arriva subito dopo
         refreshTopSearch();
         if (onboarding()) {          // primo avvio: solo le condizioni d'uso
@@ -9669,14 +9733,17 @@
             applyGroups();
             return;
         }
+        // Livio, 16/12: troppe voci. Le pagine sorelle sono una voce sola con le schede (tab) in cima alla pagina:
+        // hub(). Le pagine hanno lo stesso indirizzo di prima (#pt:trending, #uscite, #imp:...): i vecchi link vanno.
+        // I plugin: le voci che mettono in un gruppo di Pinakes diventano schede di quella voce; un gruppo tutto loro
+        // (Pinakes.gruppo, «menu.gruppi») diventa una voce con le sue pagine come schede.
         link('home', 'Home', 'home');
-        group('Per te');
-        if (can('consigliati') || hasSrc('tmdb')) { link('pt:consigliati', 'Consigliati', 'sparkles'); }
-        if (can('catalogo') || hasSrc('tmdb')) { link('pt:trending', 'Di tendenza', 'flame'); }
-        link('uscite', 'Il tuo calendario', 'calendar-event');
-        link('prossimamente', 'Coming soon', 'calendar-plus');
-        link('universi', 'Universi', 'planet');
-        if ((MENU.categorie || []).some(function (c) { return c.tipo === 'fumetti' || c.tipo === 'libri'; })) { link('letture-consigliate', 'Letture consigliate', 'books'); }
+        var scopri = [];
+        if (can('consigliati') || hasSrc('tmdb')) { scopri.push(['pt:consigliati', 'Consigliati', 'sparkles']); }
+        if (can('catalogo') || hasSrc('tmdb')) { scopri.push(['pt:trending', 'Di tendenza', 'flame']); }
+        scopri.push(['uscite', 'Il tuo calendario', 'calendar-event'], ['prossimamente', 'Coming soon', 'calendar-plus'], ['universi', 'Universi', 'planet']);
+        if ((MENU.categorie || []).some(function (c) { return c.tipo === 'fumetti' || c.tipo === 'libri'; })) { scopri.push(['letture-consigliate', 'Letture consigliate', 'books']); }
+        hub('Scopri', 'compass', scopri.concat(pluginNavItems('Per te')));
         group('Libreria');
         var cats = MENU.categorie || [];
         var video = cats.filter(function (c) { return c.tipo === 'serie' || c.tipo === 'film'; });
@@ -9689,8 +9756,7 @@
             if (c.tipo === 'fumetti' || c.tipo === 'libri') { link('let:' + encodeURIComponent(c.nome), c.nome, catIcon(c)); }
         });
         if (!cats.some(function (c) { return c.tipo === 'fumetti' || c.tipo === 'libri'; })) { link('letture', 'Fumetti e libri', 'books'); }
-        if (MENU.scaffali) { link('scaffali', 'Scaffali', 'books'); }       // trasversali: quando ce n'è almeno uno
-        link('collezioni', 'Collezioni', 'stack-2');
+        hub('Scaffali e collezioni', 'stack-2', (MENU.scaffali ? [['scaffali', 'Scaffali', 'books']] : []).concat([['collezioni', 'Collezioni', 'stack-2']]));
         pluginNavLinks('Libreria', link);                                  // le pagine che i plugin aggiungono alla Libreria
         if (!perm('amministra')) {                  // utente senza amministrazione: la libreria e basta
             group('Il mio utente');
@@ -9701,27 +9767,28 @@
                 api('POST', 'accesso/esci').then(null, function () {}).then(function () { localStorage.removeItem('castarr_sessione'); TOKEN = ''; showLogin(); });
             }));
             applyGroups();
+            drawHubTabs();
             return;
         }
-        if (!noSource()) { link('abbinare', 'Da abbinare', 'link', MENU.da_abbinare || null, 'warn'); }      // issue #50: dopo una fonte
-        if (!noSource() && MENU.sciolti) { link('sciolti', 'File non agganciati', 'file-alert', MENU.sciolti, 'warn'); }   // issue #80
-        link('grandi', 'File più grandi', 'file-zip');
-        pluginGroupsAfter('Libreria', group, link, settingsNames(MENU.impostazioni));   // i gruppi dichiarati dai plugin
-        pluginNavGroups(group, link);                                      // i gruppi tutti dei plugin
-        group('Attività');
-        link('visti', 'Visti e archivio', 'eye-check');
-        pluginNavLinks('Attività', link);
-        // issue #52: ogni area della configurazione è una voce del menù, senza sottomenù nella pagina
+        group('Gestione');
+        var sistemare = [];
+        if (!noSource()) { sistemare.push(['abbinare', 'Da abbinare', 'link', MENU.da_abbinare || null, 'warn']); }      // issue #50: dopo una fonte
+        if (!noSource() && MENU.sciolti) { sistemare.push(['sciolti', 'File non agganciati', 'file-alert', MENU.sciolti, 'warn']); }   // issue #80
+        sistemare.push(['grandi', 'File più grandi', 'file-zip']);
+        hub('Da sistemare', 'tool', sistemare);
+        pluginHubsAfter('Libreria', settingsNames(MENU.impostazioni));   // i gruppi dichiarati dai plugin
+        pluginNavGroups(function (nome, voci) { hub(nome, voci[0][2] || 'puzzle', voci); });   // i gruppi tutti dei plugin
+        hub('Attività', 'eye-check', [['visti', 'Visti e archivio', 'eye-check']].concat(pluginNavItems('Attività')));
+        // issue #52 rivista: le aree della configurazione sono le schede di «Impostazioni», non più una voce ciascuna
         group('Configurazione');
         var NAV_NAME = { 'Fumetti e libri': 'Sistemare fumetti e libri', 'Ricerca': 'Ricerca e scelta' };   // non come le voci della libreria
         var allSecs = settingsNames(MENU.impostazioni);
-        allSecs.forEach(function (n) { if (!sectionGroup(n)) { link('imp:' + encodeURIComponent(n), NAV_NAME[n] || n, SECTION_ICONS[n] || 'settings'); } });
-        pluginGroupsAfter('Configurazione', group, link, allSecs);          // es. la configurazione di un plugin, tutta insieme
-        group('Sistema');
-        link('stato', 'Stato e ciclo', 'server');
-        link('utenti', 'Accesso e utenti', 'users');
-        link('backup', 'Backup', 'database');
-        link('import', 'Import', 'file-import');
+        hub('Impostazioni', 'settings', allSecs.filter(function (n) { return !sectionGroup(n); }).map(function (n) {
+            return ['imp:' + encodeURIComponent(n), NAV_NAME[n] || n, SECTION_ICONS[n] || 'settings'];
+        }).concat(pluginNavItems('Configurazione')));
+        pluginHubsAfter('Configurazione', allSecs);                       // es. la configurazione di un plugin, tutta insieme
+        hub('Sistema', 'server', [['stato', 'Stato e ciclo', 'server'], ['utenti', 'Accesso e utenti', 'users'],
+            ['backup', 'Backup', 'database'], ['import', 'Import', 'file-import']].concat(pluginNavItems('Sistema')));
         link('guida', 'Guida', 'help');
         if (PROTECTED) {
             nav.appendChild(item('logout', 'Esci', function () {
