@@ -200,17 +200,23 @@ def salva(db, categoria: str, serie: str, risultato: dict | None, errore: str | 
 MAX_INDICAZIONI = 20
 
 
-def indicazioni(db, categoria: str, serie: str, nuova: str | None = None, azzera: bool = False) -> list[str]:
+def indicazioni(db, categoria: str, serie: str, nuova: str | None = None, azzera: bool = False, chiave: str | None = None) -> list[str]:
     """Le indicazioni che hai dato all'agente per questa serie («il n. 12 è uno speciale», «Almanacco Paura è un'altra
-    testata»...): restano col controllo e valgono anche per quelli dopo, finché non le togli."""
-    v = db.get_json(key(categoria, serie)) or {}
+    testata»...): restano col controllo e valgono anche per quelli dopo, finché non le togli.
+    chiave: un'altra voce del kv (es. le indicazioni di «Riconosci» di un albo)."""
+    chiave = chiave or key(categoria, serie)
+    v = db.get_json(chiave) or {}
     lst = [] if azzera else list(v.get("indicazioni") or [])
     t = (nuova or "").strip()[:1000]
     if t and t not in lst:
         lst = (lst + [t])[-MAX_INDICAZIONI:]
     v["indicazioni"] = lst
-    db.set_json(key(categoria, serie), v)
+    db.set_json(chiave, v)
     return lst
+
+
+def chiave_riconosci(lid: int) -> str:
+    return f"riconosci_indicazioni:{int(lid)}"
 
 
 def testo_indicazioni(lst: list[str]) -> str | None:
@@ -323,3 +329,21 @@ def rinomina_file(db, settings, categoria: str, serie: str, ids: list[int], appl
                 db.conn.execute("UPDATE letture SET fonte = ? WHERE id = ?", (r["fonte"], r["id"]))
             db.conn.commit()
     return p
+
+
+def serie_della_libreria(res: dict, attuale: str | None, esistenti: list[str]) -> str | None:
+    """La serie proposta dal riconoscimento, con il nome ESATTO di una serie che c'è già nel catalogo.
+    - stesso nome a meno di maiuscole, articoli, trattini: quello del catalogo;
+    - l'agente ha lasciato la serie com'era (o niente) ma nelle note o nel titolo c'è una serie del catalogo più precisa
+      che la contiene («Dylan Dog» → «Dylan Dog Color Fest»): quella."""
+    prop = (res.get("serie") or "").strip() or None
+    by = {_norm(n): n for n in esistenti if _norm(n)}
+    if prop and _norm(prop) != _norm(attuale):
+        return by.get(_norm(prop), prop)
+    base = _norm(prop or attuale)
+    testo = _norm(" ".join(str(res.get(k) or "") for k in ("note", "titolo", "trama")))
+    if base and testo:
+        piu = [n for k, n in by.items() if k != base and ((k.startswith(base) and k in testo) or (base + k) in testo)]
+        if piu:
+            return max(piu, key=len)
+    return by.get(_norm(prop), prop) if prop else None

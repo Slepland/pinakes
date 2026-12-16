@@ -2750,17 +2750,35 @@ class App(PanelMixin):
             if method == "POST" and rest[1:] == ["riconosci"]:
                 if not agente_mod.attivo(self.settings):
                     raise ApiError(409, "l'agente non è configurato")
+                from castarr import letture_controllo
+                rdata = _json(body) if body else {}
+                ck = letture_controllo.chiave_riconosci(row["id"])
+                if "indicazione" in rdata or rdata.get("azzera_indicazioni"):     # parli con l'agente: la correzione resta per l'albo
+                    ind = letture_controllo.indicazioni(db, "", "", rdata.get("indicazione"), bool(rdata.get("azzera_indicazioni")), chiave=ck)
+                else:
+                    ind = (db.get_json(ck) or {}).get("indicazioni") or []
 
-                def go(job, row=row):
+                def go(job, row=row, ind=ind):
                     req = letture.agent_request(row, self.reader)
+                    if ind:
+                        req["indicazioni"] = letture_controllo.testo_indicazioni(ind)
                     if not req["pagine"] and not req.get("testo"):
                         raise RuntimeError("non riesco a leggere le prime pagine del file")
                     from castarr import scaffali
                     with self.db() as db2:                     # gli scaffali che già usi: l'agente parte da quelli
                         shelves = scaffali.elenco(db2)
                         mine = scaffali.ids_di(db2, "lettura", row["id"])
+                        if (s := scaffali.serie_di_albo(db2, row["id"])):   # un fumetto: conta la sua serie
+                            mine = scaffali.ids_di(db2, "serie_letture", s)
                     req["scaffali_esistenti"] = [e["nome"] for e in shelves]
+                    with self.db() as db2:                     # le serie del catalogo: «Color Fest», «Speciale»... sono testate a sé
+                        esistenti = [r["serie"] for r in db2.conn.execute(
+                            "SELECT serie, COUNT(*) AS n FROM letture WHERE categoria = ? AND serie IS NOT NULL AND serie != '' "
+                            "GROUP BY serie ORDER BY n DESC LIMIT 500", (row["categoria"],))]
+                    req["serie_esistenti"] = esistenti
                     res = agente_mod.riconosci(self.settings, req)
+                    res["serie"] = letture_controllo.serie_della_libreria(res, row["serie"], esistenti)
+                    res["indicazioni"] = ind
                     known = {e["nome"].lower(): e for e in shelves}
                     names = res.pop("etichette", None) or []  # un agente di prima del #60 risponde ancora «etichette»
                     res["scaffali"] = [{"nome": known[n.lower()]["nome"] if n.lower() in known else n, "id": known[n.lower()]["id"] if n.lower() in known else None,
