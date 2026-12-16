@@ -1159,6 +1159,20 @@
         art.appendChild(badges);
         return h('div', { class: 'tile', onclick: onclick }, [art, h('div', { class: 'tt' }, title), sub ? h('div', { class: 'ts' }, sub) : null]);
     }
+    // sotto un albo della pagina di una serie: «Segna letto» / «Letto» (un clic lo rimette da leggere), senza aprire
+    // la scheda; «Continua a leggere» propone poi il numero dopo
+    function readToggle(it, after) {
+        var b = h('button', { type: 'button', class: 'btn btn-sm w-100 mt-1 read-toggle', style: it.letto ? 'color:var(--ok);border-color:var(--ok)' : '',
+            title: it.letto ? 'Letto: clicca per rimetterlo da leggere' : 'Segnalo come già letto' }, [icon(it.letto ? 'circle-check' : 'circle'), it.letto ? 'Letto' : 'Segna letto']);
+        b.addEventListener('click', function (e) {
+            e.stopPropagation(); b.disabled = true;
+            var v = !it.letto;
+            api('POST', 'letture/' + it.id, { letto: v }).then(function () {
+                it.letto = v; toast((numLabel(it) || it.titolo || it.file) + (v ? ': letto' : ': da leggere')); if (after) { after(); }
+            }, function (err) { b.disabled = false; fail(err); });
+        });
+        return b;
+    }
     function numLabel(it) { return it.numero ? (/^\d/.test(it.numero) ? 'n. ' + it.numero.replace(/^0+(?=\d)/, '') : it.numero) : ''; }
 
     // Lettore: fumetti a pagine (← →, clic sui lati), libri epub a capitoli. Ricorda dove sei arrivato.
@@ -3007,6 +3021,49 @@
 
     // Fumetti e libri (issue #2): numeri in cima, «Continua a leggere», filtri che si ricordano,
     // ordinamento, vista a copertine o a elenco; le serie dei fumetti con avanzamento e numeri mancanti
+    // L'agente mette le serie sparse di un catalogo negli scaffali: propone (scaffale che c'è o nuovo), tu scegli
+    function shelvesWithAgent(nome, after) {
+        var box = h('div');
+        modal('Metti in ordine «' + nome + '» negli scaffali', box);
+        var nota = h('input', { type: 'text', class: 'form-control form-control-sm', placeholder: 'una richiesta in più, se vuoi (es. «per editore», «i manga tutti insieme»)', style: 'flex:1;min-width:14rem' });
+        function start() {
+            box.innerHTML = '';
+            box.appendChild(h('p', { class: 'muted' }, [h('span', { class: 'spinner-border spinner-border-sm me-2' }), 'L’agente guarda le serie sparse e gli scaffali che hai (può volerci qualche minuto)...']));
+            api('POST', 'letture/scaffali/agente', { categoria: nome, nota: nota.value || null }).then(function (job) {
+                waitJob(job.id, function (j) {
+                    if (j.stato === 'errore' || !j.dettagli) { box.innerHTML = ''; box.appendChild(h('p', { class: 'text-red' }, 'L’agente non ce l’ha fatta: ' + (j.messaggio || 'errore'))); box.appendChild(ask()); return; }
+                    show(j.dettagli.proposte || []);
+                });
+            }, function (e) { box.innerHTML = ''; box.appendChild(h('p', { class: 'text-red' }, e.message)); });
+        }
+        function ask() { return h('div', { class: 'hrow' }, [nota, h('button', { class: 'btn btn-sm btn-primary', onclick: start }, [icon('wand'), 'Chiedi all’agente'])]); }
+        function show(list) {
+            box.innerHTML = '';
+            if (!list.length) { box.appendChild(h('p', { class: 'muted' }, 'Nessuna proposta: prova a chiedere in un altro modo.')); box.appendChild(ask()); return; }
+            var by = {}, keys = [];
+            list.forEach(function (p) { if (!by[p.scaffale]) { by[p.scaffale] = []; keys.push(p.scaffale); } by[p.scaffale].push(p); });
+            keys.sort(function (a, b) { return a.localeCompare(b, 'it'); });
+            var checks = [];
+            box.appendChild(h('p', { class: 'small muted' }, 'Togli la spunta a quello che non ti convince, poi «Metti negli scaffali». Gli scaffali nuovi si creano adesso; si rinominano e si svuotano quando vuoi da Scaffali.'));
+            keys.forEach(function (k) {
+                box.appendChild(h('h4', { class: 'mt-3 mb-1' }, [icon('books'), ' ' + k + ' ', by[k][0].nuovo ? h('span', { class: 'pill info' }, 'nuovo') : null, h('span', { class: 'small muted' }, ' · ' + by[k].length)]));
+                by[k].forEach(function (p) {
+                    var c = h('input', { type: 'checkbox', class: 'form-check-input me-2' }); c.checked = true; checks.push([c, p]);
+                    box.appendChild(h('label', { class: 'd-flex align-items-start py-1', style: 'cursor:pointer' }, [c, h('div', {}, [h('strong', {}, p.serie), p.perche ? h('div', { class: 'small muted' }, p.perche) : null])]));
+                });
+            });
+            box.appendChild(h('div', { class: 'hrow mt-3' }, [h('button', { class: 'btn btn-primary', onclick: function () {
+                var voci = checks.filter(function (x) { return x[0].checked; }).map(function (x) { return { serie: x[1].serie, scaffale: x[1].scaffale }; });
+                if (!voci.length) { toast('Niente di scelto'); return; }
+                api('POST', 'letture/scaffali/applica', { categoria: nome, voci: voci }).then(function (r) {
+                    toast(r.messe + (r.messe === 1 ? ' serie messa' : ' serie messe') + ' negli scaffali' + (r.scaffali_nuovi.length ? ', ' + r.scaffali_nuovi.length + ' scaffali nuovi' : ''));
+                    closeModal(); if (after) { after(); }
+                }, fail);
+            } }, [icon('check'), 'Metti negli scaffali']), h('button', { class: 'btn', onclick: function () { box.innerHTML = ''; box.appendChild(ask()); } }, 'Chiedi di nuovo')]));
+        }
+        box.appendChild(h('p', { class: 'small muted' }, 'L’agente guarda le serie che non stanno in nessuno scaffale e gli scaffali che hai già, e ti propone dove metterle: in uno che c’è o in uno nuovo. Non cambia niente finché non scegli tu.'));
+        box.appendChild(ask());
+    }
     function lettureView(nome, openSerie) {
         var myTab = current;
         api('GET', 'letture?categoria=' + encodeURIComponent(nome)).then(function (r) {
@@ -3258,13 +3315,58 @@
                     order.sort(function (a, b) { return (a === NOSERIE) - (b === NOSERIE); });     // i senza serie in fondo, a parte
                     info.textContent = order.length + ' serie · ' + items.length + ' albi' + note;
                     if (st.vista === 'elenco') { body.appendChild(listView(items, true)); return; }
-                    body.appendChild(h('div', { class: 'tiles' }, order.map(function (k) {
+                    var seriesTile = function (k) {
                         var list = byS[k], read = list.filter(function (x) { return x.letto; }).length;
                         var tileEl = bookTile(list[0], k, list.length + (list.length === 1 ? ' albo' : ' albi') + (read ? ' · ' + read + ' letti' : '') + (miss[k] ? ' · mancano ' + miss[k].length : ''),
                             function () { go('letserie:' + encodeURIComponent(nome + '/' + k)); }, list.length > 1 ? list.length : null);
                         tileEl.appendChild(progress(list));
                         return tileEl;
-                    })));
+                    };
+                    // prima gli scaffali con delle serie di questo catalogo (si aprono e si chiudono, e restano così),
+                    // poi le serie sparse, che non stanno in nessuno scaffale
+                    var shelfOf = r.scaffali_serie || {}, shelves = {};
+                    order.forEach(function (k) { (shelfOf[k] || []).forEach(function (sh) { (shelves[sh] = shelves[sh] || []).push(k); }); });
+                    var shelfNames = Object.keys(shelves).sort(function (a, b) { return a.localeCompare(b, 'it'); });
+                    var loose = order.filter(function (k) { return k !== NOSERIE && !(shelfOf[k] || []).length; });
+                    var noSeries = order.indexOf(NOSERIE) >= 0 ? [NOSERIE] : [];
+                    var OPEN_KEY = 'castarr_scaffali_aperti_' + nome, opened = JSON.parse(localStorage.getItem(OPEN_KEY) || '{}');
+                    var agentBtn = MENU.agente && perm('amministra') && loose.length && !active() ? h('button', { class: 'btn btn-sm', title: 'L’agente guarda le serie sparse e gli scaffali che hai e propone dove metterle: scegli tu cosa applicare',
+                        onclick: function () { shelvesWithAgent(nome, function () { lettureView(nome); }); } }, [icon('wand'), 'Metti in ordine con l’agente']) : null;
+                    if (!shelfNames.length && !active() && loose.length > 1) {
+                        body.appendChild(h('div', { class: 'alert alert-info d-flex flex-wrap align-items-center gap-3 mb-3' }, [icon('books'),
+                            h('div', { style: 'flex:1;min-width:16rem' }, [h('strong', {}, 'Dai una casa alle tue serie! '),
+                                'Con gli scaffali le serie si raccolgono come preferisci, per editore, genere o personaggio, e la pagina resta in ordine anche quando la collezione cresce. ',
+                                MENU.agente ? 'L’agente può proporti come dividerle, tu scegli cosa tenere.' : 'Apri una serie e usa «Scaffali» per cominciare (con l’agente acceso, in Impostazioni → Agenti, te li propone lui).']),
+                            agentBtn]));
+                        agentBtn = null;
+                    }
+                    shelfNames.forEach(function (sh) {
+                        var ks = shelves[sh], isOpen = !!opened[sh];
+                        var grid = h('div', { class: 'tiles mb-3', style: isOpen ? '' : 'display:none' });
+                        var chev = icon(isOpen ? 'chevron-down' : 'chevron-right');
+                        var covers = h('span', { class: 'shelf-peek d-inline-flex gap-1 ms-2', style: isOpen ? 'display:none' : '' });
+                        ks.slice(0, 5).forEach(function (k) { var a = coverArt(byS[k][0].id, 'fumetto'); a.style.cssText = 'width:1.6rem;height:2.3rem;border-radius:3px;font-size:.7rem'; covers.appendChild(a); });
+                        function fill() { if (!grid.childNodes.length) { ks.forEach(function (k) { grid.appendChild(seriesTile(k)); }); } }
+                        if (isOpen) { fill(); }
+                        body.appendChild(h('h3', { class: 'mt-2 mb-2 d-flex align-items-center gap-1 py-1', style: 'cursor:pointer;border-bottom:1px solid var(--tblr-border-color)', title: 'Apri o chiudi', onclick: function () {
+                            var o = JSON.parse(localStorage.getItem(OPEN_KEY) || '{}'); o[sh] = !o[sh]; localStorage.setItem(OPEN_KEY, JSON.stringify(o));
+                            if (o[sh]) { fill(); }
+                            grid.style.display = o[sh] ? '' : 'none'; covers.style.display = o[sh] ? 'none' : '';
+                            chev.className = 'ti ti-' + (o[sh] ? 'chevron-down' : 'chevron-right');
+                        } }, [chev, ' ', icon('books'), ' ' + sh + ' ', h('span', { class: 'small muted ms-1' }, ks.length + (ks.length === 1 ? ' serie' : ' serie')), covers]));
+                        body.appendChild(grid);
+                    });
+                    if (loose.length) {
+                        if (shelfNames.length) {
+                            body.appendChild(h('div', { class: 'dash-h' }, [h('div', {}, [h('h3', {}, 'Serie sparse · ' + loose.length),
+                                h('div', { class: 'small muted' }, 'In nessuno scaffale: aprile e mettile in uno con «Scaffali», o lascia fare all’agente.')]), agentBtn]));
+                        } else if (agentBtn) { body.appendChild(h('div', { class: 'hrow mb-2' }, agentBtn)); }
+                        body.appendChild(h('div', { class: 'tiles' }, loose.map(seriesTile)));
+                    }
+                    if (noSeries.length) {
+                        body.appendChild(h('h3', { class: 'mt-3 mb-2' }, NOSERIE));
+                        body.appendChild(h('div', { class: 'tiles' }, noSeries.map(seriesTile)));
+                    }
                     return;
                 }
                 if (comics) {
@@ -3344,7 +3446,9 @@
                     mine.forEach(function (it) { var e = it.edizione || ''; if (!eds[e]) { eds[e] = []; edOrder.push(e); } eds[e].push(it); });
                     var tiles = function (list, holes, ed) {
                         var cells = list.map(function (it) {
-                            return { k: numKey(it), el: bookTile(it, numLabel(it) || it.file, it.titolo || (it.anno ? String(it.anno) : ''), function () { letturaSheet(it, draw); }) };
+                            var el = bookTile(it, numLabel(it) || it.file, it.titolo || (it.anno ? String(it.anno) : ''), function () { letturaSheet(it, draw); });
+                            el.appendChild(readToggle(it, draw));
+                            return { k: numKey(it), el: el };
                         });
                         if (!note) {                       // con dei filtri attivi i buchi non vogliono dire niente
                             (holes || []).forEach(function (n) { cells.push({ k: n, el: holeTile(n, false, ed) }); });
