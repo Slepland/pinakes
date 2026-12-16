@@ -16,7 +16,7 @@ GET  /salute
 Esegue Claude Code non interattivo (o un provider compatibile) con soli strumenti in lettura: ricerca web e
 lettura di pagine pubbliche (tools/). Non prende e non scrive file.
 """
-import hmac,json,os,re,subprocess,sys,threading,time
+import base64,hmac,json,os,re,subprocess,sys,threading,time
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 
 KEY=os.environ.get("AGENT_API_KEY","")
@@ -70,8 +70,11 @@ def prompt_riconosci(r,files):
     scaff=("Scaffali (più o meno i generi o le saghe) dove metterlo: proponi da 1 a 4 scaffali in «scaffali». Usa di preferenza quelli già "
            "in uso in questa libreria, scritti esattamente così: "+("; ".join(esistenti) if esistenti else "(nessuno, per ora)")+
            ". Proponine uno nuovo solo se nessuno di questi va bene (breve, in italiano, con l'iniziale maiuscola, es. «Fantascienza»).")
+    sv=[str(x)[:120] for x in (r.get("serie_esistenti") or [])[:500]]
+    serie=("Serie che ci sono già in questo catalogo: "+"; ".join(sv)+". Se l'albo è di una di queste, usa il suo nome ESATTO in «serie». "
+           "Attenzione alle testate a sé (Color Fest, Speciale, Almanacco, Maxi, Gigante, Magazine...): sono serie diverse dalla serie regolare.") if sv else ""
     # «etichette»: il nome di prima del #60, per i prompt personalizzati salvati prima
-    return render("riconosci",{"cosa":cosa,"file":r.get("file",""),"cartella":r.get("cartella",""),"attuali":att,"pagine":pag,"testo":testo,"T":T,"scaffali":scaff,"etichette":scaff},r.get("prompt"))
+    return render("riconosci",{"cosa":cosa,"file":r.get("file",""),"cartella":r.get("cartella",""),"attuali":att,"pagine":pag,"testo":testo,"T":T,"scaffali":scaff,"etichette":scaff,"serie_esistenti":serie,"indicazioni":(str(r.get("indicazioni"))[:6000]+"\n") if r.get("indicazioni") else ""},r.get("prompt"))
 
 def riconosci(r):
     import base64
@@ -202,18 +205,26 @@ def riconcilia(r):
 
 # ------------------------------------------------------------------ fumetti: azioni come skill (issue #36)
 SKILLS=os.environ.get("AGENT_SKILLS",os.path.join(os.path.dirname(os.path.abspath(__file__)),"skills"))
-AZIONI_FUMETTI=("edizione","completa","ordine","controlla","verifica","descrivi","abbina","scaffale","collana")
+AZIONI_FUMETTI=("edizione","completa","ordine","controlla","verifica","descrivi","abbina","scaffale","riordina","collana")
 ALIAS_FUMETTI={"collana":"scaffale"}     # un Pinakes di prima del #60 chiede ancora «collana»
 FUMETTI_TIMEOUT=int(os.environ.get("AGENT_FUMETTI_TIMEOUT","600"))
+COPERTINE_MAX=30
 
 def fumetti(r):
     """Un'azione su una serie o su un albo. Il prompt è corto: le istruzioni stanno nella skill."""
     t0=time.time(); az=ALIAS_FUMETTI.get(r.get("azione"),r.get("azione"))
     dati=json.dumps({k:r.get(k) for k in ("serie","editore","edizione","totale","stato","albi","sorelle","altre_serie","testo","file","nome_fonte","libreria") if r.get(k) is not None},ensure_ascii=False)[:60000]
+    images,ids=[],[]                       # le copertine (verifica): contano più del nome del file
+    for c in (r.get("copertine") or [])[:COPERTINE_MAX]:
+        try:
+            data=base64.b64decode(c["jpeg"]); cid=int(c["id"])
+        except Exception: continue  # noqa: BLE001
+        if len(data)<=512*1024: images.append(data); ids.append(cid)
+    cop=("\nCopertine degli albi (guardale con Read; valgono più del nome del file):\n"+"\n".join(f"- ./pagina{i+1}.jpg = albo id {x}" for i,x in enumerate(ids))+"\n") if ids else ""
     prompt=(f"Usa la skill «{az}» sui fumetti qui sotto e rispondi solo con il JSON che la skill chiede.\n"
             f"Puoi cercare sul web in sola lettura (WebSearch/WebFetch; in alternativa python3 {T}/cerca_web.py \"query\" e python3 {T}/pagina.py \"URL\").\n"
-            f"Dati (JSON):\n{dati}")
-    try: _,txt,meta=run_agent(r,prompt,tools=("cerca_web","pagina"),web=True,timeout=FUMETTI_TIMEOUT,skill=os.path.join(SKILLS,az))
+            f"{cop}Dati (JSON):\n{dati}")
+    try: _,txt,meta=run_agent(r,prompt,tools=("cerca_web","pagina"),web=True,images=images,timeout=FUMETTI_TIMEOUT,skill=os.path.join(SKILLS,az))
     except llm.LLMError as e: return {"errore":str(e)}
     try: res=parse_json(txt,greedy=True)
     except Exception: return {"errore":"risposta non in JSON","testo":txt[:400]}
@@ -248,7 +259,7 @@ class H(BaseHTTPRequestHandler):
         b=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(code)
         self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
-        if self.path=="/salute": return self._send(200,{"ok":True,"modello":MODEL,"provider":["anthropic",*llm.BASE_URLS],"agenti":list(AGENTI)})
+        if self.path=="/salute": return self._send(200,{"ok":True,"modello":MODEL,"provider":["anthropic",*llm.BASE_URLS],"agenti":list(AGENTI),"fumetti":list(AZIONI_FUMETTI)})
         if self.path.startswith("/prompt/"):
             if not KEY or not hmac.compare_digest(self.headers.get("X-Api-Key",""),KEY): return self._send(401,{"errore":"chiave non valida"})
             name=self.path.split("/")[-1]
@@ -299,7 +310,7 @@ class H(BaseHTTPRequestHandler):
         if self.path=="/fumetti":
             try:
                 n=int(self.headers.get("Content-Length","0"))
-                if n>2*1024*1024: raise ValueError("troppo grande")
+                if n>4*1024*1024: raise ValueError("troppo grande")
                 r=json.loads(self.rfile.read(n) or b"{}")
                 assert r.get("azione") in AZIONI_FUMETTI and isinstance(r.get("albi") or r.get("file"),list)
             except Exception: return self._send(400,{"errore":"richiesta non valida"})

@@ -32,7 +32,9 @@ IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
 
 _NOISE = re.compile(
     r"\b(panini comics|star comics|bonelli|j.?pop|c2c(\s+found)?|gds|sbe|moby\s*&?\s*euro|by\s+\w+(\s*&\s*\w+)?|"
-    r"perfect edition|final edition|old\s*boy|digital|scan|ita|eng|retail)\b", re.I)
+    r"perfect edition|final edition|digital|scan|ita|eng|retail)\b", re.I)
+# «Old Boy»/«OldBoy»/«Old_Boy» è una serie (Dylan Dog Oldboy), non rumore: si scrive sempre «Oldboy»
+_OLDBOY = re.compile(r"\bold[\s_\-]*boy\b", re.I)
 _FOLDER_STOP = {"unsorted", "temp", "tmp", "new", "incoming", "misc", "varie", "nuovi"}
 _YEAR = re.compile(r"\((\d{4})\)")
 
@@ -43,6 +45,7 @@ def _strip(name: str) -> str:
     name = re.sub(r"\([^)]*\)", " ", name)
     name = re.sub(r"\[[^\]]*\]", " ", name)
     name = _NOISE.sub(" ", name)
+    name = _OLDBOY.sub("Oldboy", name)
     return re.sub(r"\s+", " ", name).strip(" -_,")
 
 
@@ -51,6 +54,10 @@ def _number_match(name: str):
         re.search(r"#\s*(\d+(?:[.,]\d+)?)", name)
     if m:
         return m.group(1).replace(",", "."), m
+    # «Oldboy V2 09», «Asterix v2 01»: V2 è la seconda serie, il numero è quello dopo (un anno no)
+    m = re.search(r"\bv\d{1,2}[\s\-_]+(?!(?:19|20)\d\d\b)(\d{1,4})\b", name, re.I)
+    if m:
+        return m.group(1), m
     m = re.search(r"\b(?:v|vol|volume|tomo|t)\.?\s*(\d{1,4})\b", name, re.I)
     if m:
         return m.group(1), m
@@ -333,6 +340,72 @@ def pdf_info(path: Path) -> dict:
             out["titolo_pdf"] = v
         elif k == "Author" and v:
             out["autore"] = v
+    return out
+
+
+def image_size(data: bytes) -> tuple[int, int] | None:
+    """Larghezza e altezza di un'immagine (jpeg, png, gif, webp, bmp) dalla sola intestazione."""
+    import struct
+    try:
+        if data[:8] == b"\x89PNG\r\n\x1a\n":
+            return struct.unpack(">II", data[16:24])
+        if data[:6] in (b"GIF87a", b"GIF89a"):
+            return struct.unpack("<HH", data[6:10])
+        if data[:2] == b"BM":
+            w, h = struct.unpack("<ii", data[18:26])
+            return w, abs(h)
+        if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            kind = data[12:16]
+            if kind == b"VP8 ":
+                w, h = struct.unpack("<HH", data[26:30])
+                return w & 0x3FFF, h & 0x3FFF
+            if kind == b"VP8L":
+                b = data[21:25]
+                return 1 + (((b[1] & 0x3F) << 8) | b[0]), 1 + (((b[3] & 0xF) << 10) | (b[2] << 2) | ((b[1] & 0xC0) >> 6))
+            if kind == b"VP8X":
+                return 1 + int.from_bytes(data[24:27], "little"), 1 + int.from_bytes(data[27:30], "little")
+            return None
+        if data[:2] == b"\xff\xd8":                   # jpeg: si cerca il segmento SOF
+            i = 2
+            while i + 9 < len(data):
+                if data[i] != 0xFF:
+                    i += 1
+                    continue
+                marker = data[i + 1]
+                if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7 or marker == 0xFF:
+                    i += 1 if marker == 0xFF else 2
+                    continue
+                if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                    h, w = struct.unpack(">HH", data[i + 5:i + 9])
+                    return w, h
+                i += 2 + struct.unpack(">H", data[i + 2:i + 4])[0]
+    except (struct.error, IndexError):
+        return None
+    return None
+
+
+def pdf_sizes(path: Path, pages: int) -> list[tuple[float, float] | None]:
+    """Le misure (in punti) delle pagine di un pdf, girate se la pagina è ruotata."""
+    tool = _tool("pdfinfo")
+    if not tool or pages <= 0:
+        return []
+    try:
+        r = subprocess.run([tool, "-f", "1", "-l", str(pages), str(path)], capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    sizes: dict[int, tuple[float, float]] = {}
+    rots: dict[int, int] = {}
+    for line in r.stdout.decode("utf-8", "replace").splitlines():
+        m = re.match(r"Page\s+(\d+)\s+size:\s+([\d.]+)\s+x\s+([\d.]+)", line)
+        if m:
+            sizes[int(m.group(1))] = (float(m.group(2)), float(m.group(3)))
+        m = re.match(r"Page\s+(\d+)\s+rot:\s+(\d+)", line)
+        if m:
+            rots[int(m.group(1))] = int(m.group(2))
+    out = []
+    for n in range(1, pages + 1):
+        s = sizes.get(n)
+        out.append((s[1], s[0]) if s and rots.get(n, 0) % 180 == 90 else s)
     return out
 
 
@@ -660,6 +733,7 @@ class Reader:
 
     def __init__(self, cache_dir: Path):
         self.cache_dir = Path(cache_dir)
+        self._shapes: dict = {}                          # (id, mtime) -> forme delle pagine
 
     # --- fumetti
     def _work(self, row) -> Path:
@@ -723,6 +797,53 @@ class Reader:
             return None
         os.utime(work)                                   # «usato di recente»
         return f.read_bytes(), mime
+
+    def shapes(self, row) -> list[float | None]:
+        """Larghezza/altezza di ogni pagina (None se non si sa): una pagina larga è una doppia
+        pagina già unita, che nel lettore a due pagine va da sola. Si ricorda finché il file non cambia."""
+        key = (row["id"], int(row["mtime"] or 0))
+        cache = self._shapes
+        if key in cache:
+            return cache[key]
+        path = Path(row["path"])
+        names = self.pages(row)
+        sizes: list = []
+        if path.suffix.lower() == ".pdf":
+            sizes = pdf_sizes(path, len(names))
+        elif zipfile.is_zipfile(path):
+            try:
+                with zipfile.ZipFile(path) as z:
+                    for name in names:
+                        got = None
+                        try:
+                            with z.open(name) as f:
+                                head = f.read(64 * 1024)
+                                got = image_size(head)
+                                if got is None and len(head) == 64 * 1024:   # jpeg con tanti metadati davanti
+                                    got = image_size(head + f.read(4 * 1024 * 1024))
+                        except (KeyError, OSError, zipfile.BadZipFile):
+                            pass
+                        sizes.append(got)
+            except (zipfile.BadZipFile, OSError):
+                sizes = []
+        else:                                            # rar e 7z: solo se già estratti per il lettore
+            work = self._work(row)
+            if (work / ".fatto").exists():
+                for name in names:
+                    f = work / name
+                    try:
+                        with open(f, "rb") as fh:
+                            sizes.append(image_size(fh.read(256 * 1024)))
+                    except OSError:
+                        sizes.append(None)
+            else:
+                return [None] * len(names)              # non si ricorda: alla prossima apertura ci sono
+        out = [round(s[0] / s[1], 3) if s and s[0] and s[1] else None for s in sizes]
+        out += [None] * (len(names) - len(out))
+        cache[key] = out[:len(names)]
+        if len(cache) > 50:
+            cache.pop(next(iter(cache)))
+        return cache[key]
 
     # --- epub
     def chapters(self, row) -> list[dict]:
@@ -810,15 +931,12 @@ def _key(s: str | None) -> str:
 
 
 def _same_work(a: str | None, b: str | None) -> bool:
-    """Stesso titolo (a meno di punteggiatura e accenti); per i nomi lunghi basta che uno inizi
-    con l'altro («Dragon Ball» e «Dragon Ball Kakumei»)."""
+    """Stesso titolo per intero (a meno di maiuscole, punteggiatura, accenti e anno tra parentesi).
+    Niente prefissi né parole in comune: «I Cavalieri dello Zodiaco - The Lost Canvas» NON è la serie
+    TV «I Cavalieri dello Zodiaco». Libri e fumetti non hanno id esterni da confrontare con film e
+    serie, quindi meglio non suggerire niente che suggerire un'altra opera."""
     ka, kb = _key(a), _key(b)
-    if not ka or not kb:
-        return False
-    if ka == kb:
-        return True
-    short, long_ = sorted((ka, kb), key=len)
-    return len(short) >= 8 and long_.startswith(short)
+    return bool(ka) and ka == kb
 
 
 def related_readings(db, titles: list[str]) -> list[dict]:

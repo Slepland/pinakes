@@ -487,6 +487,8 @@ class App(PanelMixin):
                 return 200, self.serie_episodi_visti(self.serie_dettaglio(int(rest[0])), q)
             if method == "GET" and name == "serie" and len(rest) == 3 and rest[1] == "stagione":
                 return 200, self.stagione_dettagli(int(rest[0]), int(rest[2]))
+            if method == "POST" and name == "continua" and not rest:     # le azioni rapide della Home
+                return 200, self.continua_azione(_json(body), q)
             if method == "POST" and name == "serie" and rest[1:] == ["visto"]:
                 return 200, self.segna_visti(int(rest[0]), _json(body), q)
             if name == "serie" and rest[1:] == ["film"]:      # episodi che sono film della libreria
@@ -2437,6 +2439,54 @@ class App(PanelMixin):
             d = letture.row_dict(r)
             d.pop("trama", None)
             return 200, d
+        if rest == ["continua"]:                           # «Continua a leggere» (Home e pagina del catalogo)
+            from castarr import letture_continua
+            with self.db() as db:
+                if method == "GET":
+                    return 200, letture_continua.items(db, q.get("categoria") or None)
+                data = _json(body)
+                try:
+                    return 200, letture_continua.act(db, int(data.get("id") or 0), str(data.get("azione") or ""))
+                except KeyError as e:
+                    raise ApiError(404, "lettura sconosciuta") from e
+                except ValueError as e:
+                    raise ApiError(400, str(e)) from e
+        if method == "POST" and rest in (["scaffali", "agente"], ["scaffali", "applica"]):   # serie sparse negli scaffali
+            from castarr import letture_scaffali as ls, scaffali
+            data = _json(body)
+            cat = str(data.get("categoria") or "")
+            if rest[1] == "applica":
+                with self.db() as db:
+                    try:
+                        return 200, ls.apply(db, cat, data.get("voci") or [])
+                    except (ValueError, scaffali.ScaffaleError) as e:
+                        raise ApiError(400, str(e)) from e
+            if not agente_mod.attivo(self.settings):
+                raise ApiError(409, "l'agente non è configurato")
+            with self.db() as db:
+                try:
+                    req = ls.agent_request(db, cat, data.get("nota"))
+                except ValueError as e:
+                    raise ApiError(400, str(e)) from e
+            if not req["libreria"]:
+                raise ApiError(400, "nessuna serie sparsa: sono già tutte negli scaffali")
+
+            def go_shelves(job, cat=cat, req=req):
+                answer = agente_mod.fumetti(self.settings, "riordina", req)
+                with self.db() as db2:
+                    found = ls.agent_proposals(db2, cat, answer)
+                job.dettagli = {"proposte": found}
+                job.message = (f"{len(found)} proposte" if len(found) != 1 else "1 proposta") if found else "nessuna proposta"
+            return 202, self.worker.submit("riconosci", f"agente: serie di «{cat}» negli scaffali", go_shelves).as_dict()
+        if method == "GET" and rest == ["vicini"]:          # pagina di un albo: precedente, successivo, primo da leggere
+            from castarr import letture_continua
+            with self.db() as db:
+                try:
+                    return 200, letture_continua.neighbours(db, int(q.get("id") or 0))
+                except (KeyError, ValueError) as e:
+                    raise ApiError(404, "lettura sconosciuta") from e
+        if method == "GET" and rest == ["home"]:            # la Home: numeri, arrivati da poco e uscite di fumetti e libri
+            return 200, self.letture_home()
         if method == "GET" and rest == ["statistiche"]:     # issue #12
             from castarr import letture_diario
             with self.db() as db:
@@ -2475,6 +2525,23 @@ class App(PanelMixin):
                         info = letture_diario.series_info(db, cat).get(serie) or {}
                     return 200, info
             raise ApiError(404, "percorso sconosciuto")
+        if rest == ["edizioni"]:                           # le edizioni di una serie: originale, numerazione, nome
+            from castarr import letture_edizioni
+            data = _json(body) if method == "POST" else {}
+            cat, serie = q.get("categoria") or data.get("categoria") or "", q.get("serie") or data.get("serie") or ""
+            with self.db() as db:
+                if method == "GET":
+                    return 200, letture_edizioni.of(db, cat, serie)
+                try:
+                    num, pos = data.get("numerazione"), data.get("posizione")
+                    return 200, letture_edizioni.update(
+                        db, cat, serie, str(data.get("nome") or ""), originale=bool(data.get("originale")) or None,
+                        numerazione=None if num is None else str(num), posizione=None if pos is None else int(pos),
+                        nuovo_nome=None if data.get("nuovo_nome") is None else str(data.get("nuovo_nome")))
+                except KeyError as e:
+                    raise ApiError(404, "edizione sconosciuta") from e
+                except ValueError as e:
+                    raise ApiError(400, str(e)) from e
         if rest and rest[0] == "serie":                    # issue #6: rinominare, unire, spostare albi
             from castarr import letture_serie
             data = _json(body) if method == "POST" else {}
@@ -2570,6 +2637,28 @@ class App(PanelMixin):
                 job.dettagli = r
                 job.message = f"spostati {r['spostati']}" + (f", problemi {len(r['errori'])}" if r["errori"] else "")
             return 202, self.worker.submit("sposta", f"sistema i file di «{serie or nome}»", go).as_dict()
+        if method == "POST" and rest == ["controllo", "rinomina"]:   # i file col nome sbagliato (i dati sono giusti)
+            from castarr import letture_controllo
+            data = _json(body)
+            nome, serie = str(data.get("categoria") or ""), str(data.get("serie") or "")
+            with self.db() as db:
+                try:
+                    p = letture_controllo.rinomina_file(db, self.settings, nome, serie, data.get("ids") or [], bool(data.get("applica")))
+                except ValueError as e:
+                    raise ApiError(400, str(e)) from e
+            if not data.get("applica"):
+                return 200, p
+            if not p["sposta"]:
+                raise ApiError(400, "niente da rinominare")
+
+            def go_ren(job, moves=p["sposta"], roots=p["cartelle"]):
+                from castarr import letture_identita, letture_ordina
+                with self.db() as db:
+                    r = letture_ordina.apply(db, moves, roots, progress=lambda m: setattr(job, "message", m))
+                    letture_identita.export(db, self.settings, nome)
+                job.dettagli = r
+                job.message = f"rinominati {r['spostati']}" + (f", problemi {len(r['errori'])}" if r["errori"] else "")
+            return 202, self.worker.submit("sposta", f"rinomina i file di «{serie}»", go_ren).as_dict()
         if rest == ["controllo"]:                                # «Controlla la serie»: il controllo unico dell'agente
             from castarr import letture_controllo
             data = _json(body) if method == "POST" else {}
@@ -2586,18 +2675,32 @@ class App(PanelMixin):
             if running:
                 return 202, running.as_dict()
             with self.db() as db:
+                if "indicazione" in data or data.get("azzera_indicazioni"):   # parli con l'agente: la tua correzione vale da qui in poi
+                    ind = letture_controllo.indicazioni(db, nome, serie, data.get("indicazione"), bool(data.get("azzera_indicazioni")))
+                else:
+                    ind = (letture_controllo.ultimo(db, nome, serie) or {}).get("indicazioni") or []
                 try:
                     req = letture_controllo.richiesta(db, nome, serie)
                 except ValueError as e:
                     raise ApiError(404, str(e)) from e
+                if ind:
+                    req["testo"] = letture_controllo.testo_indicazioni(ind)
 
             def go_check(job, req=req):
+                job.message = "guardo le copertine"
+                with self.db() as db:                            # le copertine contano più del nome del file
+                    req["copertine"] = letture_controllo.copertine(db, self.settings, req)
+                job.message = "l'agente controlla la serie"
                 try:
                     res = agente_mod.fumetti(self.settings, "verifica", req)
                 except Exception as e:  # noqa: BLE001
+                    msg = str(e)
+                    if "richiesta non valida" in msg:    # un servizio agente di prima non conosce «verifica»
+                        msg = ("il servizio agente è di una versione precedente e non sa ancora fare «Controlla la serie»: "
+                               "aggiornalo (l'immagine di Pinakes costruita con l'agente, o il container castarr-agent se è a parte)")
                     with self.db() as db:
-                        letture_controllo.salva(db, nome, serie, None, str(e))
-                    raise
+                        letture_controllo.salva(db, nome, serie, None, msg)
+                    raise RuntimeError(msg) from e
                 out = letture_controllo.esito(req, res)
                 with self.db() as db:
                     letture_controllo.salva(db, nome, serie, out)
@@ -2691,17 +2794,35 @@ class App(PanelMixin):
             if method == "POST" and rest[1:] == ["riconosci"]:
                 if not agente_mod.attivo(self.settings):
                     raise ApiError(409, "l'agente non è configurato")
+                from castarr import letture_controllo
+                rdata = _json(body) if body else {}
+                ck = letture_controllo.chiave_riconosci(row["id"])
+                if "indicazione" in rdata or rdata.get("azzera_indicazioni"):     # parli con l'agente: la correzione resta per l'albo
+                    ind = letture_controllo.indicazioni(db, "", "", rdata.get("indicazione"), bool(rdata.get("azzera_indicazioni")), chiave=ck)
+                else:
+                    ind = (db.get_json(ck) or {}).get("indicazioni") or []
 
-                def go(job, row=row):
+                def go(job, row=row, ind=ind):
                     req = letture.agent_request(row, self.reader)
+                    if ind:
+                        req["indicazioni"] = letture_controllo.testo_indicazioni(ind)
                     if not req["pagine"] and not req.get("testo"):
                         raise RuntimeError("non riesco a leggere le prime pagine del file")
                     from castarr import scaffali
                     with self.db() as db2:                     # gli scaffali che già usi: l'agente parte da quelli
                         shelves = scaffali.elenco(db2)
                         mine = scaffali.ids_di(db2, "lettura", row["id"])
+                        if (s := scaffali.serie_di_albo(db2, row["id"])):   # un fumetto: conta la sua serie
+                            mine = scaffali.ids_di(db2, "serie_letture", s)
                     req["scaffali_esistenti"] = [e["nome"] for e in shelves]
+                    with self.db() as db2:                     # le serie del catalogo: «Color Fest», «Speciale»... sono testate a sé
+                        esistenti = [r["serie"] for r in db2.conn.execute(
+                            "SELECT serie, COUNT(*) AS n FROM letture WHERE categoria = ? AND serie IS NOT NULL AND serie != '' "
+                            "GROUP BY serie ORDER BY n DESC LIMIT 500", (row["categoria"],))]
+                    req["serie_esistenti"] = esistenti
                     res = agente_mod.riconosci(self.settings, req)
+                    res["serie"] = letture_controllo.serie_della_libreria(res, row["serie"], esistenti)
+                    res["indicazioni"] = ind
                     known = {e["nome"].lower(): e for e in shelves}
                     names = res.pop("etichette", None) or []  # un agente di prima del #60 risponde ancora «etichette»
                     res["scaffali"] = [{"nome": known[n.lower()]["nome"] if n.lower() in known else n, "id": known[n.lower()]["id"] if n.lower() in known else None,
@@ -2733,7 +2854,22 @@ class App(PanelMixin):
             if method == "GET" and rest[1:] == ["lettore"]:
                 if row["formato"] == "epub":
                     return 200, {"modo": "capitoli", "totale": len(self.reader.chapters(row)), "pagina": row["pagina_letta"] or 0}
-                return 200, {"modo": "pagine", "totale": len(self.reader.pages(row)), "pagina": row["pagina_letta"] or 0}
+                from castarr import letture_diario
+                return 200, {"modo": "pagine", "totale": len(self.reader.pages(row)), "pagina": row["pagina_letta"] or 0,
+                             "impaginazione": letture_diario.layout(db, lid)}
+            if method == "GET" and rest[1:] == ["forme"]:              # pagine larghe per il lettore a due pagine
+                if row["formato"] == "epub":
+                    return 200, {"forme": []}
+                return 200, {"forme": self.reader.shapes(row)}
+            if method == "POST" and rest[1:] == ["impaginazione"]:
+                from castarr import letture_diario
+                data = _json(body)
+                if data.get("ripristina"):
+                    return 200, letture_diario.reset_layout(db, lid)
+                try:
+                    return 200, letture_diario.set_layout(db, lid, int(data.get("pagina") or 0), data.get("spezza"))
+                except (ValueError, TypeError) as e:
+                    raise ApiError(400, str(e)) from e
             if method == "GET" and len(rest) == 3 and rest[1] == "pagina" and rest[2].isdigit():
                 got = self.reader.page(row, int(rest[2]))
                 if not got:
@@ -2872,6 +3008,7 @@ class App(PanelMixin):
                 seen = None
                 recent = [(r["watched_at"], r["id"]) for r in db.conn.execute(
                     "SELECT id, watched_at FROM episodes WHERE watched_at >= ?", (since,))]
+            hidden = (db.get_json(self.CONTINUA_NASCOSTI) or {})
             last_by_show: dict[int, tuple] = {}
             for w, eid in sorted(recent, reverse=True):
                 r = db.conn.execute("SELECT show_id, season, number FROM episodes WHERE id = ?", (eid,)).fetchone()
@@ -2880,6 +3017,8 @@ class App(PanelMixin):
             for sid, (w, season, number) in sorted(last_by_show.items(), key=lambda x: x[1][0], reverse=True):
                 if sid in shows or not profili.allowed(prof, profili.certification(db, "serie", sid)):
                     continue
+                if (hidden.get(f"{pre}serie:{sid}") or "") >= (w or ""):
+                    continue                           # tolta dalla Home: torna se guardi qualcosa dopo
                 for nx in db.conn.execute(
                         "SELECT id, watched_at FROM episodes WHERE show_id = ? AND file_path IS NOT NULL AND season > 0 "
                         "AND (season > ? OR (season = ? AND number > ?)) ORDER BY season, number LIMIT 20",
@@ -2894,6 +3033,71 @@ class App(PanelMixin):
                     break
                 shows.add(sid)
         return out[:self.CONTINUA_MAX]
+
+    CONTINUA_NASCOSTI = "continua:nascosti"     # {"[pN:]serie:ID": iso}: le serie tolte dalla Home
+
+    def continua_azione(self, data: dict, q) -> dict:
+        """Le azioni rapide sulle card di «Continua a guardare»:
+        - «visto»: il film o l'episodio è visto (la serie passa al prossimo);
+        - «serie»: visti tutti gli episodi già usciti della serie (o su disco);
+        - «togli»: fuori dalla Home senza segnare niente (la serie torna se ne guardi un altro episodio)."""
+        from castarr import film_episodi, player, profili, trakt_visti
+        from castarr.db import now_iso
+        tipo, azione = str(data.get("tipo") or ""), str(data.get("azione") or "")
+        try:
+            rid = int(data.get("id"))
+        except (TypeError, ValueError) as e:
+            raise ApiError(400, "id mancante") from e
+        if tipo not in ("film", "episodio") or azione not in ("visto", "serie", "togli"):
+            raise ApiError(400, "azione sconosciuta")
+        with self.db() as db:
+            prof = profili.from_token(db, self.api_key, q.get("_profilo"))
+            pre = f"p{prof['id']}:" if prof else ""
+            show_id = None
+            if tipo == "episodio":
+                r = db.conn.execute("SELECT show_id FROM episodes WHERE id = ?", (rid,)).fetchone()
+                if r is None:
+                    raise ApiError(404, "episodio sconosciuto")
+                show_id = r["show_id"]
+            elif azione == "serie":
+                raise ApiError(400, "un film non ha episodi")
+            elif db.conn.execute("SELECT 1 FROM movies WHERE id = ?", (rid,)).fetchone() is None:
+                raise ApiError(404, "film sconosciuto")
+            # i punti in cui eri arrivato: via dalla Home quello che tocchi
+            pos = db.get_json(player.KV) or {}
+            drop = {f"{pre}{tipo}:{rid}"}
+            if show_id is not None and azione in ("serie", "togli"):
+                drop |= {f"{pre}episodio:{r['id']}" for r in db.conn.execute(
+                    "SELECT id FROM episodes WHERE show_id = ?", (show_id,))}
+            if any(k in pos for k in drop):
+                db.set_json(player.KV, {k: v for k, v in pos.items() if k not in drop})
+            if azione == "togli":
+                if show_id is not None:
+                    hidden = db.get_json(self.CONTINUA_NASCOSTI) or {}
+                    hidden[f"{pre}serie:{show_id}"] = now_iso()
+                    db.set_json(self.CONTINUA_NASCOSTI, hidden)
+                db.commit()
+                return {"ok": True, "segnati": 0}
+            if tipo == "film":
+                when = now_iso()
+                if prof:
+                    profili.mark(db, prof["id"], "film", rid, when)
+                trakt_visti.enqueue(db, prof["id"] if prof else None, "film", rid, when)
+                db.conn.execute("UPDATE movies SET watched_at = COALESCE(watched_at, ?), watched_by = COALESCE(watched_by, ?) "
+                                "WHERE id = ?", (when, prof["nome"] if prof else "Pinakes", rid))
+                film_episodi.mirror(db, "film", rid, when, prof["id"] if prof else None, prof["nome"] if prof else "Pinakes")
+                db.commit()
+                return {"ok": True, "segnati": 1}
+            if azione == "visto":
+                ids = [rid]
+            else:
+                today = now_iso()
+                ids = [r["id"] for r in db.conn.execute(
+                    "SELECT id FROM episodes WHERE show_id = ? AND season > 0 "
+                    "AND (file_path IS NOT NULL OR (first_aired IS NOT NULL AND first_aired <= ?))", (show_id, today))]
+            db.commit()
+        res = self.segna_visti(show_id, {"episodi": ids, "visto": True}, q)
+        return {"ok": True, "segnati": res["segnati"]}
 
     @staticmethod
     def _continua_item(db, tipo: str, rid: int) -> dict | None:
@@ -3389,6 +3593,13 @@ class App(PanelMixin):
             if it["serie"]:
                 mine |= set(tag_series.get(f"{nome}/{it['serie']}", []))
             it["scaffali"] = sorted(mine, key=str.lower)
+        with self.db() as db:                         # le edizioni come righe: originale e numerazione
+            from castarr import letture_edizioni
+            editions = letture_edizioni.all_of(db, nome)
+        for s, eds in list(by_edition.items()):       # le intercambiabili contano insieme all'originale
+            grp = [e for e in letture_edizioni.interchangeable(editions.get(s, [])) if e in eds]
+            if len(grp) > 1:
+                by_edition[s] = {grp[0]: [n for e in grp for n in eds[e]], **{e: v for e, v in eds.items() if e not in grp}}
         missing, missing_ed = {}, {}
         for s, eds in by_edition.items():
             if len(eds) == 1:
@@ -3402,12 +3613,64 @@ class App(PanelMixin):
                 missing[s] = sorted({x for m in per.values() for x in m})
         nexts = {s: n for s, eds in by_edition.items() if len(eds) == 1 and (n := letture_diario.next_issue(by_series[s], info.get(s)))}
         return {"categoria": nome, "tipo": letture.KINDS[cats[nome]["tipo"]], "cartella": cats[nome]["cartella"],
-                "elementi": items, "mancanti": missing, "mancanti_edizioni": missing_ed, "uscite": info,
+                "elementi": items, "mancanti": missing, "mancanti_edizioni": missing_ed, "uscite": info, "edizioni": editions,
                 "desideri": {w["serie"]: w["numeri"] for w in wish}, "nuove_uscite": fresh,
                 "prossimi": nexts, "in_arrivo": arriving,
                 "scaffali_serie": {k.split("/", 1)[1]: v for k, v in tag_series.items() if k.startswith(nome + "/")}}
 
     NUOVE_GIORNI = 90
+    HOME_NUOVI = 24                                   # quanti arrivati da poco mostra la Home
+    HOME_SETTIMANA = 7
+
+    def letture_home(self) -> dict:
+        """Fumetti e libri nella Home, solo dal catalogo (Pinakes resta senza download): per ogni catalogo quanti
+        sono, quante serie, letti e in lettura; gli ultimi arrivati di tutti i cataloghi (con «da dove», se lo dice un
+        plugin); i fumetti delle serie in corso con il prossimo numero annunciato (uscito o in uscita, da ComicVine)."""
+        from castarr import letture_diario
+        cats = letture.categories(self.settings)
+        out: dict = {"cataloghi": [], "nuovi": [], "uscite": []}
+        if not cats:
+            return out
+        today = datetime.now(timezone.utc).date().isoformat()
+        week = datetime.now(timezone.utc) - timedelta(days=self.HOME_SETTIMANA)
+        fresh_all: list = []
+        from castarr import letture_diario
+        with self.db() as db:
+            for c in cats:
+                nome, tipo = c["nome"], letture.KINDS[c["tipo"]]
+                rows = db.conn.execute("SELECT * FROM letture WHERE categoria = ?", (nome,)).fetchall()
+                items = [letture.row_dict(r) for r in rows]
+                for it in items:
+                    it.pop("trama", None)
+                fresh = self._letture_nuove(db, nome, items, rows)
+                by_id = {it["id"]: it for it in items}
+                for i in fresh:
+                    fresh_all.append(by_id[i])
+                series: dict = {}
+                for it in items:
+                    if it["serie"]:
+                        series.setdefault(it["serie"], []).append(it["numero"])
+                out["cataloghi"].append({
+                    "nome": nome, "tipo": tipo, "totale": len(items), "serie": len(series),
+                    "letti": sum(1 for it in items if it["letto"]),
+                    "in_lettura": sum(1 for r in rows if letture_diario.started(r)),
+                    "nuovi_settimana": sum(1 for i in fresh if (_parse_iso(by_id[i]["aggiunto"]) or week) > week)})
+                if tipo != "fumetto":
+                    continue
+                info = letture_diario.series_info(db, nome)
+                for serie, nums in series.items():
+                    nx = letture_diario.next_issue(nums, info.get(serie))
+                    if not nx or not nx.get("data"):          # solo i numeri annunciati, con la data
+                        continue
+                    out["uscite"].append({"categoria": nome, "serie": serie, "numero": nx["numero"], "data": nx["data"],
+                                          "uscito": str(nx["data"])[:10] <= today,
+                                          "copertina_id": max((it for it in items if it["serie"] == serie),
+                                                              key=lambda x: x["aggiunto"] or "")["id"]})
+        fresh_all.sort(key=lambda it: it.get("aggiunto") or "", reverse=True)
+        out["nuovi"] = fresh_all[:self.HOME_NUOVI]
+        out["nuovi_totale"] = len(fresh_all)
+        out["uscite"].sort(key=lambda x: str(x["data"]))
+        return out
 
     @staticmethod
     def _letture_origins(db, paths: list[str]) -> dict:

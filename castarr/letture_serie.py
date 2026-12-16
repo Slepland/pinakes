@@ -126,4 +126,8 @@ def merge(db, categoria: str, sources: list[str], dest: str, apply: bool = False
                     if k in data:
                         data.setdefault(f"{categoria}|{dest}", []).extend(x for x in data.pop(k) if x not in data.get(f"{categoria}|{dest}", []))
                 db.set_json(key, data)
+        from castarr import letture_controllo       # l'ultimo «Controlla la serie» segue la serie nel nome nuovo
+        letture_controllo.dopo_unione(db, categoria, srcs, dest)
+        from castarr import scaffali                 # e gli scaffali della serie vecchia passano alla nuova
+        scaffali.rinomina_serie_letture(db, categoria, srcs, dest)
     return out

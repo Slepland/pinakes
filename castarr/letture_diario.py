@@ -9,6 +9,9 @@
 - desideri e uscite (issue #13): kv «letture:desideri» {"scaffale|serie": [numeri]} e
   kv «letture:serie_info» {"scaffale|serie": {totale, stato}}; con il totale i mancanti arrivano
   fino all'ultima uscita, non solo fino all'ultimo albo che hai.
+- impaginazione del lettore a due pagine: kv «letture:impaginazione» {id lettura: {"pagina": vero/falso}}.
+  «vero» = da quella pagina parte una nuova coppia (la pagina prima resta da sola), «falso» = no,
+  anche se il lettore da solo l'avrebbe staccata. Così 2-3 invece di 1-2, e resta per l'albo.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 SEGNALIBRI = "letture:segnalibri"
 DESIDERI = "letture:desideri"
 SERIE_INFO = "letture:serie_info"
+IMPAGINAZIONE = "letture:impaginazione"
 
 
 def _now() -> str:
@@ -53,6 +57,61 @@ def remove_bookmark(db, lid: int, pagina: int) -> list[dict]:
         data.pop(str(lid))
     db.set_json(SEGNALIBRI, data)
     return bookmarks(db, lid)
+
+
+# ------------------------------------------------------------------ impaginazione (due pagine)
+
+def layout(db, lid: int) -> dict:
+    return dict((db.get_json(IMPAGINAZIONE) or {}).get(str(lid)) or {})
+
+
+def set_layout(db, lid: int, pagina: int, spezza) -> dict:
+    """Stacca (spezza=True) o riattacca (False) la pagina dalla precedente; None torna all'automatico."""
+    pagina = int(pagina)
+    if pagina < 1:
+        raise ValueError("la prima pagina è sempre da sola")
+    data = db.get_json(IMPAGINAZIONE) or {}
+    cur = dict(data.get(str(lid)) or {})
+    if spezza is None:
+        cur.pop(str(pagina), None)
+    else:
+        cur[str(pagina)] = bool(spezza)
+    if cur:
+        data[str(lid)] = cur
+    else:
+        data.pop(str(lid), None)
+    db.set_json(IMPAGINAZIONE, data)
+    return cur
+
+
+def reset_layout(db, lid: int) -> dict:
+    data = db.get_json(IMPAGINAZIONE) or {}
+    if data.pop(str(lid), None) is not None:
+        db.set_json(IMPAGINAZIONE, data)
+    return {}
+
+
+# ------------------------------------------------------------------ iniziato
+
+INIZIO_PAGINE = 3       # aprire un albo per la copertina o i metadati non lo fa «in lettura»: servono 3 pagine girate
+INIZIATO_SQL = f"letto = 0 AND pagina_letta >= {INIZIO_PAGINE}"
+
+
+def started(r) -> bool:
+    return not r["letto"] and (r["pagina_letta"] or 0) >= INIZIO_PAGINE
+
+
+def unread(db, lid: int) -> dict:
+    """«Non letto»: torna come mai aperto (pagina 0, da leggere). Se non l'avevi finito, toglie anche dal diario
+    l'inizio e le pagine, così non conta nelle statistiche; un albo finito tiene la sua lettura nella storia."""
+    r = db.conn.execute("SELECT * FROM letture WHERE id = ?", (lid,)).fetchone()
+    if r is None:
+        raise KeyError("lettura sconosciuta")
+    finished = db.conn.execute("SELECT 1 FROM letture_eventi WHERE lettura = ? AND tipo = 'finito'", (lid,)).fetchone()
+    if not finished:
+        db.conn.execute("DELETE FROM letture_eventi WHERE lettura = ? AND tipo IN ('inizio', 'pagine')", (lid,))
+    db.conn.execute("UPDATE letture SET pagina_letta = 0, letto = 0 WHERE id = ?", (lid,))
+    return {"azzerati": 1}
 
 
 # ------------------------------------------------------------------ sorprendimi
@@ -128,7 +187,7 @@ def stats(db, categoria: str | None = None, months: int = 12, today: datetime | 
     base = "SELECT COUNT(*) FROM letture l WHERE 1=1" + where
     totale = db.conn.execute(base, args).fetchone()[0]
     letti = db.conn.execute(base + " AND l.letto = 1", args).fetchone()[0]
-    in_corso = db.conn.execute(base + " AND l.letto = 0 AND l.pagina_letta > 0", args).fetchone()[0]
+    in_corso = db.conn.execute(base + f" AND l.letto = 0 AND l.pagina_letta >= {INIZIO_PAGINE}", args).fetchone()[0]
     series = defaultdict(lambda: [0, 0])
     for r in db.conn.execute("SELECT l.categoria, l.serie, l.letto FROM letture l WHERE l.tipo = 'fumetto' AND l.serie IS NOT NULL" + where, args):
         series[(r["categoria"], r["serie"])][0] += 1

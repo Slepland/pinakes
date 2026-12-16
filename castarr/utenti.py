@@ -179,8 +179,12 @@ def required(method: str, parts: list[str], data: dict | None = None) -> str | N
         return "aggiungi"
     if name == "serie" and rest[1:] == ["visto"]:
         return "guarda"
+    if name == "continua" and not rest:        # le azioni rapide della Home: visto, serie vista, togli
+        return "guarda"
     if name == "letture" and rest == ["cerca"] and method == "POST":       # cercare un fumetto o un libro (issue #41)
         return "aggiungi"
+    if name == "letture" and rest == ["continua"]:        # «Continua a leggere»: segna letto o togli, come leggere
+        return None
     if name == "letture" and len(rest) >= 1 and rest[0].isdigit() and method in ("POST", "DELETE"):
         # leggere: pagina, letto, voto e segnalibri
         if rest[1:] in ([], ["segnalibri"], ["segnalibro"]) and set((data or {})) <= {"pagina", "letto", "voto", "nota", "togli"}:

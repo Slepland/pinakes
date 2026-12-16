@@ -15,7 +15,7 @@ import json
 import re
 from collections import Counter
 
-from castarr import letture
+from castarr import letture, letture_diario
 
 PER_SEZIONE = 12
 
@@ -248,7 +248,7 @@ def for_you(db, settings) -> list[dict]:
                 todo = [x for x in lst if not x["letto"]]
                 if todo:
                     nxt.append(book(todo[0], f"il prossimo di «{name}»"))
-        going_books = [book(r, "lo stai leggendo") for r in books if r["pagina_letta"] and not r["letto"]]
+        going_books = [book(r, "lo stai leggendo") for r in books if letture_diario.started(r)]
         if going_books or nxt:
             out.append({"id": "libri_continua", "titolo": "Libri da continuare", "elementi": (going_books + nxt)[:PER_SEZIONE]})
         fav = Counter(r["autore"] for r in books if r["autore"] and (r["letto"] or (r["voto"] or 0) >= 7))
