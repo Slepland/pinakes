@@ -1159,6 +1159,20 @@
         art.appendChild(badges);
         return h('div', { class: 'tile', onclick: onclick }, [art, h('div', { class: 'tt' }, title), sub ? h('div', { class: 'ts' }, sub) : null]);
     }
+    // sotto un albo della pagina di una serie: «Segna letto» / «Letto» (un clic lo rimette da leggere), senza aprire
+    // la scheda; «Continua a leggere» propone poi il numero dopo
+    function readToggle(it, after) {
+        var b = h('button', { type: 'button', class: 'btn btn-sm w-100 mt-1 read-toggle', style: it.letto ? 'color:var(--ok);border-color:var(--ok)' : '',
+            title: it.letto ? 'Letto: clicca per rimetterlo da leggere' : 'Segnalo come già letto' }, [icon(it.letto ? 'circle-check' : 'circle'), it.letto ? 'Letto' : 'Segna letto']);
+        b.addEventListener('click', function (e) {
+            e.stopPropagation(); b.disabled = true;
+            var v = !it.letto;
+            api('POST', 'letture/' + it.id, { letto: v }).then(function () {
+                it.letto = v; toast((numLabel(it) || it.titolo || it.file) + (v ? ': letto' : ': da leggere')); if (after) { after(); }
+            }, function (err) { b.disabled = false; fail(err); });
+        });
+        return b;
+    }
     function numLabel(it) { return it.numero ? (/^\d/.test(it.numero) ? 'n. ' + it.numero.replace(/^0+(?=\d)/, '') : it.numero) : ''; }
 
     // Lettore: fumetti a pagine (← →, clic sui lati), libri epub a capitoli. Ricorda dove sei arrivato.
@@ -3344,7 +3358,9 @@
                     mine.forEach(function (it) { var e = it.edizione || ''; if (!eds[e]) { eds[e] = []; edOrder.push(e); } eds[e].push(it); });
                     var tiles = function (list, holes, ed) {
                         var cells = list.map(function (it) {
-                            return { k: numKey(it), el: bookTile(it, numLabel(it) || it.file, it.titolo || (it.anno ? String(it.anno) : ''), function () { letturaSheet(it, draw); }) };
+                            var el = bookTile(it, numLabel(it) || it.file, it.titolo || (it.anno ? String(it.anno) : ''), function () { letturaSheet(it, draw); });
+                            el.appendChild(readToggle(it, draw));
+                            return { k: numKey(it), el: el };
                         });
                         if (!note) {                       // con dei filtri attivi i buchi non vogliono dire niente
                             (holes || []).forEach(function (n) { cells.push({ k: n, el: holeTile(n, false, ed) }); });
