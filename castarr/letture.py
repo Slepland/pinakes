@@ -810,15 +810,12 @@ def _key(s: str | None) -> str:
 
 
 def _same_work(a: str | None, b: str | None) -> bool:
-    """Stesso titolo (a meno di punteggiatura e accenti); per i nomi lunghi basta che uno inizi
-    con l'altro («Dragon Ball» e «Dragon Ball Kakumei»)."""
+    """Stesso titolo per intero (a meno di maiuscole, punteggiatura, accenti e anno tra parentesi).
+    Niente prefissi né parole in comune: «I Cavalieri dello Zodiaco - The Lost Canvas» NON è la serie
+    TV «I Cavalieri dello Zodiaco». Libri e fumetti non hanno id esterni da confrontare con film e
+    serie, quindi meglio non suggerire niente che suggerire un'altra opera."""
     ka, kb = _key(a), _key(b)
-    if not ka or not kb:
-        return False
-    if ka == kb:
-        return True
-    short, long_ = sorted((ka, kb), key=len)
-    return len(short) >= 8 and long_.startswith(short)
+    return bool(ka) and ka == kb
 
 
 def related_readings(db, titles: list[str]) -> list[dict]:
