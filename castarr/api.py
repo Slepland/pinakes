@@ -487,6 +487,8 @@ class App(PanelMixin):
                 return 200, self.serie_episodi_visti(self.serie_dettaglio(int(rest[0])), q)
             if method == "GET" and name == "serie" and len(rest) == 3 and rest[1] == "stagione":
                 return 200, self.stagione_dettagli(int(rest[0]), int(rest[2]))
+            if method == "POST" and name == "continua" and not rest:     # le azioni rapide della Home
+                return 200, self.continua_azione(_json(body), q)
             if method == "POST" and name == "serie" and rest[1:] == ["visto"]:
                 return 200, self.segna_visti(int(rest[0]), _json(body), q)
             if name == "serie" and rest[1:] == ["film"]:      # episodi che sono film della libreria
@@ -2872,6 +2874,7 @@ class App(PanelMixin):
                 seen = None
                 recent = [(r["watched_at"], r["id"]) for r in db.conn.execute(
                     "SELECT id, watched_at FROM episodes WHERE watched_at >= ?", (since,))]
+            hidden = (db.get_json(self.CONTINUA_NASCOSTI) or {})
             last_by_show: dict[int, tuple] = {}
             for w, eid in sorted(recent, reverse=True):
                 r = db.conn.execute("SELECT show_id, season, number FROM episodes WHERE id = ?", (eid,)).fetchone()
@@ -2880,6 +2883,8 @@ class App(PanelMixin):
             for sid, (w, season, number) in sorted(last_by_show.items(), key=lambda x: x[1][0], reverse=True):
                 if sid in shows or not profili.allowed(prof, profili.certification(db, "serie", sid)):
                     continue
+                if (hidden.get(f"{pre}serie:{sid}") or "") >= (w or ""):
+                    continue                           # tolta dalla Home: torna se guardi qualcosa dopo
                 for nx in db.conn.execute(
                         "SELECT id, watched_at FROM episodes WHERE show_id = ? AND file_path IS NOT NULL AND season > 0 "
                         "AND (season > ? OR (season = ? AND number > ?)) ORDER BY season, number LIMIT 20",
@@ -2894,6 +2899,71 @@ class App(PanelMixin):
                     break
                 shows.add(sid)
         return out[:self.CONTINUA_MAX]
+
+    CONTINUA_NASCOSTI = "continua:nascosti"     # {"[pN:]serie:ID": iso}: le serie tolte dalla Home
+
+    def continua_azione(self, data: dict, q) -> dict:
+        """Le azioni rapide sulle card di «Continua a guardare»:
+        - «visto»: il film o l'episodio è visto (la serie passa al prossimo);
+        - «serie»: visti tutti gli episodi già usciti della serie (o su disco);
+        - «togli»: fuori dalla Home senza segnare niente (la serie torna se ne guardi un altro episodio)."""
+        from castarr import film_episodi, player, profili, trakt_visti
+        from castarr.db import now_iso
+        tipo, azione = str(data.get("tipo") or ""), str(data.get("azione") or "")
+        try:
+            rid = int(data.get("id"))
+        except (TypeError, ValueError) as e:
+            raise ApiError(400, "id mancante") from e
+        if tipo not in ("film", "episodio") or azione not in ("visto", "serie", "togli"):
+            raise ApiError(400, "azione sconosciuta")
+        with self.db() as db:
+            prof = profili.from_token(db, self.api_key, q.get("_profilo"))
+            pre = f"p{prof['id']}:" if prof else ""
+            show_id = None
+            if tipo == "episodio":
+                r = db.conn.execute("SELECT show_id FROM episodes WHERE id = ?", (rid,)).fetchone()
+                if r is None:
+                    raise ApiError(404, "episodio sconosciuto")
+                show_id = r["show_id"]
+            elif azione == "serie":
+                raise ApiError(400, "un film non ha episodi")
+            elif db.conn.execute("SELECT 1 FROM movies WHERE id = ?", (rid,)).fetchone() is None:
+                raise ApiError(404, "film sconosciuto")
+            # i punti in cui eri arrivato: via dalla Home quello che tocchi
+            pos = db.get_json(player.KV) or {}
+            drop = {f"{pre}{tipo}:{rid}"}
+            if show_id is not None and azione in ("serie", "togli"):
+                drop |= {f"{pre}episodio:{r['id']}" for r in db.conn.execute(
+                    "SELECT id FROM episodes WHERE show_id = ?", (show_id,))}
+            if any(k in pos for k in drop):
+                db.set_json(player.KV, {k: v for k, v in pos.items() if k not in drop})
+            if azione == "togli":
+                if show_id is not None:
+                    hidden = db.get_json(self.CONTINUA_NASCOSTI) or {}
+                    hidden[f"{pre}serie:{show_id}"] = now_iso()
+                    db.set_json(self.CONTINUA_NASCOSTI, hidden)
+                db.commit()
+                return {"ok": True, "segnati": 0}
+            if tipo == "film":
+                when = now_iso()
+                if prof:
+                    profili.mark(db, prof["id"], "film", rid, when)
+                trakt_visti.enqueue(db, prof["id"] if prof else None, "film", rid, when)
+                db.conn.execute("UPDATE movies SET watched_at = COALESCE(watched_at, ?), watched_by = COALESCE(watched_by, ?) "
+                                "WHERE id = ?", (when, prof["nome"] if prof else "Pinakes", rid))
+                film_episodi.mirror(db, "film", rid, when, prof["id"] if prof else None, prof["nome"] if prof else "Pinakes")
+                db.commit()
+                return {"ok": True, "segnati": 1}
+            if azione == "visto":
+                ids = [rid]
+            else:
+                today = now_iso()
+                ids = [r["id"] for r in db.conn.execute(
+                    "SELECT id FROM episodes WHERE show_id = ? AND season > 0 "
+                    "AND (file_path IS NOT NULL OR (first_aired IS NOT NULL AND first_aired <= ?))", (show_id, today))]
+            db.commit()
+        res = self.segna_visti(show_id, {"episodi": ids, "visto": True}, q)
+        return {"ok": True, "segnati": res["segnati"]}
 
     @staticmethod
     def _continua_item(db, tipo: str, rid: int) -> dict | None:
