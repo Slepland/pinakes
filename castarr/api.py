@@ -2439,6 +2439,25 @@ class App(PanelMixin):
             d = letture.row_dict(r)
             d.pop("trama", None)
             return 200, d
+        if rest == ["continua"]:                           # «Continua a leggere» (Home e pagina del catalogo)
+            from castarr import letture_continua
+            with self.db() as db:
+                if method == "GET":
+                    return 200, letture_continua.items(db, q.get("categoria") or None)
+                data = _json(body)
+                try:
+                    return 200, letture_continua.act(db, int(data.get("id") or 0), str(data.get("azione") or ""))
+                except KeyError as e:
+                    raise ApiError(404, "lettura sconosciuta") from e
+                except ValueError as e:
+                    raise ApiError(400, str(e)) from e
+        if method == "GET" and rest == ["vicini"]:          # pagina di un albo: precedente, successivo, primo da leggere
+            from castarr import letture_continua
+            with self.db() as db:
+                try:
+                    return 200, letture_continua.neighbours(db, int(q.get("id") or 0))
+                except (KeyError, ValueError) as e:
+                    raise ApiError(404, "lettura sconosciuta") from e
         if method == "GET" and rest == ["home"]:            # la Home: numeri, arrivati da poco e uscite di fumetti e libri
             return 200, self.letture_home()
         if method == "GET" and rest == ["statistiche"]:     # issue #12
