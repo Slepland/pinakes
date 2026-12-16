@@ -5194,6 +5194,22 @@
                     var t = tile({ tipo: x.tipo === 'film' ? 'film' : 'serie', titolo: x.titolo, poster: x.poster, sotto: x.sotto,
                         barra: x.progresso || null }, function () { playVideo(x.tipo, x.id, load); });
                     t.querySelector('.art').appendChild(h('span', { class: 'cw-play' }, icon('player-play-filled')));
+                    if (!kidMode()) {
+                        // azioni rapide: segna visto senza aprire la pagina della serie, o togli dalla Home
+                        var ep = x.tipo === 'episodio', cod = ep ? (x.sotto || '').replace(/^prossimo: /, '').split(' ')[0] : '';
+                        var act = function (azione, msg) {
+                            api('POST', 'continua', { tipo: x.tipo, id: x.id, azione: azione }).then(function () { toast(msg); load(); }, fail);
+                        };
+                        var lm = menu([
+                            ['eye-check', ep ? 'Ho visto ' + cod : 'Segna visto', function () { act('visto', ep ? cod + ': visto' : x.titolo + ': visto'); }],
+                            ep ? ['checks', 'Ho visto tutta la serie', function () { act('serie', x.titolo + ': vista tutta'); }] : undefined,
+                            null,
+                            ['eye-off', 'Togli da qui', function () { act('togli', x.titolo + ': tolto da Continua a guardare'); }]
+                        ], 'Segna visto o togli');
+                        lm.classList.add('tile-menu');
+                        lm.addEventListener('click', function (e) { e.stopPropagation(); });
+                        t.querySelector('.art').appendChild(lm);
+                    }
                     return t;
                 })), 12));
             }, function () {});
