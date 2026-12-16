@@ -2451,6 +2451,33 @@ class App(PanelMixin):
                     raise ApiError(404, "lettura sconosciuta") from e
                 except ValueError as e:
                     raise ApiError(400, str(e)) from e
+        if method == "POST" and rest in (["scaffali", "agente"], ["scaffali", "applica"]):   # serie sparse negli scaffali
+            from castarr import letture_scaffali as ls, scaffali
+            data = _json(body)
+            cat = str(data.get("categoria") or "")
+            if rest[1] == "applica":
+                with self.db() as db:
+                    try:
+                        return 200, ls.apply(db, cat, data.get("voci") or [])
+                    except (ValueError, scaffali.ScaffaleError) as e:
+                        raise ApiError(400, str(e)) from e
+            if not agente_mod.attivo(self.settings):
+                raise ApiError(409, "l'agente non è configurato")
+            with self.db() as db:
+                try:
+                    req = ls.agent_request(db, cat, data.get("nota"))
+                except ValueError as e:
+                    raise ApiError(400, str(e)) from e
+            if not req["libreria"]:
+                raise ApiError(400, "nessuna serie sparsa: sono già tutte negli scaffali")
+
+            def go_shelves(job, cat=cat, req=req):
+                answer = agente_mod.fumetti(self.settings, "riordina", req)
+                with self.db() as db2:
+                    found = ls.agent_proposals(db2, cat, answer)
+                job.dettagli = {"proposte": found}
+                job.message = (f"{len(found)} proposte" if len(found) != 1 else "1 proposta") if found else "nessuna proposta"
+            return 202, self.worker.submit("riconosci", f"agente: serie di «{cat}» negli scaffali", go_shelves).as_dict()
         if method == "GET" and rest == ["vicini"]:          # pagina di un albo: precedente, successivo, primo da leggere
             from castarr import letture_continua
             with self.db() as db:

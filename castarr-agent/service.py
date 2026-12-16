@@ -204,7 +204,7 @@ def riconcilia(r):
 
 # ------------------------------------------------------------------ fumetti: azioni come skill (issue #36)
 SKILLS=os.environ.get("AGENT_SKILLS",os.path.join(os.path.dirname(os.path.abspath(__file__)),"skills"))
-AZIONI_FUMETTI=("edizione","completa","ordine","controlla","verifica","descrivi","abbina","scaffale","collana")
+AZIONI_FUMETTI=("edizione","completa","ordine","controlla","verifica","descrivi","abbina","scaffale","riordina","collana")
 ALIAS_FUMETTI={"collana":"scaffale"}     # un Pinakes di prima del #60 chiede ancora «collana»
 FUMETTI_TIMEOUT=int(os.environ.get("AGENT_FUMETTI_TIMEOUT","600"))
 COPERTINE_MAX=30
