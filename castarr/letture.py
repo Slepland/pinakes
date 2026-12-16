@@ -32,7 +32,9 @@ IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
 
 _NOISE = re.compile(
     r"\b(panini comics|star comics|bonelli|j.?pop|c2c(\s+found)?|gds|sbe|moby\s*&?\s*euro|by\s+\w+(\s*&\s*\w+)?|"
-    r"perfect edition|final edition|old\s*boy|digital|scan|ita|eng|retail)\b", re.I)
+    r"perfect edition|final edition|digital|scan|ita|eng|retail)\b", re.I)
+# «Old Boy»/«OldBoy»/«Old_Boy» è una serie (Dylan Dog Oldboy), non rumore: si scrive sempre «Oldboy»
+_OLDBOY = re.compile(r"\bold[\s_\-]*boy\b", re.I)
 _FOLDER_STOP = {"unsorted", "temp", "tmp", "new", "incoming", "misc", "varie", "nuovi"}
 _YEAR = re.compile(r"\((\d{4})\)")
 
@@ -43,6 +45,7 @@ def _strip(name: str) -> str:
     name = re.sub(r"\([^)]*\)", " ", name)
     name = re.sub(r"\[[^\]]*\]", " ", name)
     name = _NOISE.sub(" ", name)
+    name = _OLDBOY.sub("Oldboy", name)
     return re.sub(r"\s+", " ", name).strip(" -_,")
 
 
@@ -51,6 +54,10 @@ def _number_match(name: str):
         re.search(r"#\s*(\d+(?:[.,]\d+)?)", name)
     if m:
         return m.group(1).replace(",", "."), m
+    # «Oldboy V2 09», «Asterix v2 01»: V2 è la seconda serie, il numero è quello dopo (un anno no)
+    m = re.search(r"\bv\d{1,2}[\s\-_]+(?!(?:19|20)\d\d\b)(\d{1,4})\b", name, re.I)
+    if m:
+        return m.group(1), m
     m = re.search(r"\b(?:v|vol|volume|tomo|t)\.?\s*(\d{1,4})\b", name, re.I)
     if m:
         return m.group(1), m
