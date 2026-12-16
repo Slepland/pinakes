@@ -1494,6 +1494,36 @@
                     if (!n) { toast('Non hai spuntato niente'); return; }
                     chain.then(function () { toast('Applicato a ' + n + (n === 1 ? ' albo' : ' albi')); if (after) { after(); } }, fail);
                 } }, [icon('check'), 'Applica quello che hai spuntato'])] : [h('div', { class: 'small' }, 'I dati degli albi sono a posto.')]));
+            // 4b. file col nome sbagliato: i dati sono giusti (li conferma la copertina), si rinomina il file dai dati
+            var rn = r.rinomina || [];
+            if (rn.length) {
+                var rnOut = h('div', { class: 'mt-1' }), rnChecks = [];
+                box.appendChild(sect('Nomi dei file sbagliati', 'file-pencil', [h('p', { class: 'small' }, 'Per l’agente qui i dati sono giusti (li conferma la copertina) e sbaglia il nome del file: si rinomina il file dai dati, come in «Sistema i file».'),
+                    h('div', { class: 'tbl-wrap' }, h('table', { class: 'table table-sm' }, [h('thead', {}, h('tr', {}, ['', 'Albo', 'File', 'Perché'].map(function (x) { return h('th', {}, x); }))),
+                        h('tbody', {}, rn.map(function (x) {
+                            var cb = h('input', { type: 'checkbox', class: 'form-check-input' }); cb.checked = true; rnChecks.push([cb, x.id]);
+                            return h('tr', {}, [h('td', {}, cb), h('td', { class: 'small' }, lab(x.id)), h('td', { class: 'small muted' }, (albi[x.id] || {}).file || ''), h('td', { class: 'small' }, x.perche || '')]);
+                        }))])),
+                    h('button', { class: 'btn btn-sm', onclick: function () {
+                        var ids = rnChecks.filter(function (c) { return c[0].checked; }).map(function (c) { return c[1]; });
+                        if (!ids.length) { toast('Non hai spuntato niente'); return; }
+                        var body = { categoria: cat, serie: serie, ids: ids };
+                        rnOut.innerHTML = ''; rnOut.appendChild(h('span', { class: 'small muted' }, 'Calcolo…'));
+                        api('POST', 'letture/controllo/rinomina', body).then(function (p) {
+                            rnOut.innerHTML = '';
+                            rnOut.appendChild(h('div', { class: 'small muted', style: 'max-height:9rem;overflow:auto' }, p.sposta.map(function (m) { return h('div', {}, m.da.split('/').pop() + ' → ' + m.a.split('/').pop()); })));
+                            (p.restano || []).forEach(function (x) { rnOut.appendChild(h('div', { class: 'small text-warning' }, x.file + ': ' + x.perche)); });
+                            if (!p.sposta.length) { return; }
+                            rnOut.appendChild(h('button', { class: 'btn btn-primary btn-sm mt-1', onclick: function (e) {
+                                e.currentTarget.disabled = true;
+                                api('POST', 'letture/controllo/rinomina', Object.assign({ applica: true }, body)).then(function (j) {
+                                    toast('Rinomino ' + p.sposta.length + ' file');
+                                    waitJob(j.id, function (x) { toast(x.messaggio || x.stato); if (after) { after(); } if (document.body.contains(box)) { load(); } });
+                                }, fail);
+                            } }, [icon('check'), 'Rinomina ' + p.sposta.length + (p.sposta.length === 1 ? ' file' : ' file')]));
+                        }, function (e) { rnOut.innerHTML = ''; rnOut.appendChild(h('div', { class: 'alert alert-warning small' }, e.message)); });
+                    } }, [icon('file-pencil'), 'Anteprima dei nomi nuovi']), rnOut]));
+            }
             // 5. mancanti
             var mm = r.mancanti || [], nums = mm.map(Number), plain = nums.every(function (n) { return !isNaN(n) && n === Math.floor(n); });
             var mk = [h('div', { class: 'hrow small' }, [r.totale ? h('span', { class: 'pill' }, 'uscite: ' + r.totale) : null, r.stato ? h('span', { class: 'pill info' }, r.stato) : null,
