@@ -227,6 +227,7 @@ def items(db, settings, ratings: dict | None = None, scope: dict | None = None) 
         return out
     finished = {r[0]: r[1] for r in db.conn.execute(
         "SELECT lettura, MAX(quando) FROM letture_eventi WHERE tipo = 'finito' GROUP BY lettura")}
+    from castarr import letture_diario
     rows = db.conn.execute("SELECT id, categoria, path, serie, titolo, letto, pagina_letta, aggiunto, tipo FROM letture").fetchall()
     series: dict = {}
     for r in rows:
@@ -243,7 +244,7 @@ def items(db, settings, ratings: dict | None = None, scope: dict | None = None) 
         read_at = finished.get(r["id"]) if r["letto"] else None
         out.append({"tabella": "letture", "id": r["id"], "kind": "lettura", "ref": r["id"], "file": r["path"],
                     "titolo": r["titolo"] or Path(r["path"]).stem, "catalogo": r["categoria"],
-                    "in_lettura": bool(r["pagina_letta"]) and not r["letto"], "generi": [], "voto": None,
+                    "in_lettura": letture_diario.started(r), "generi": [], "voto": None,
                     "scaffali": [*tags["lettura"].get(str(r["id"]), []),
                                  *tags["serie_letture"].get(f"{r['categoria']}/{r['serie']}", [])],
                     "quando": {"arrivo": r["aggiunto"], "lettura": read_at,

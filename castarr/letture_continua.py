@@ -39,7 +39,7 @@ def items(db, categoria: str | None = None, now: datetime | None = None) -> list
     hidden = db.get_json(NASCOSTI) or {}
     last = {r[0]: r[1] for r in db.conn.execute("SELECT lettura, MAX(quando) FROM letture_eventi GROUP BY lettura")}
     out, busy = [], set()
-    started = db.conn.execute("SELECT * FROM letture WHERE letto = 0 AND pagina_letta > 0" + where, args).fetchall()
+    started = db.conn.execute("SELECT * FROM letture WHERE " + letture_diario.INIZIATO_SQL + where, args).fetchall()
     for r in sorted(started, key=lambda r: last.get(r["id"]) or r["aggiunto"] or "", reverse=True):
         when = last.get(r["id"]) or ""
         h = hidden.get(f"id:{r['id']}")
@@ -74,7 +74,7 @@ def _next(db, r):
     grp = letture_edizioni.group(db, r["categoria"], r["serie"], r["edizione"])
     mine = [x for x in rows if letture_edizioni.nome(x["edizione"]) in grp]
     done = letture_edizioni.read_numbers(mine, grp) if len(grp) > 1 else set()
-    todo = [x for x in mine if not x["letto"] and not x["pagina_letta"]
+    todo = [x for x in mine if not x["letto"] and not letture_diario.started(x)
             and not (x["numero"] and letture_edizioni.numkey(x["numero"]) in done)]
     if len(grp) > 1:
         todo = letture_edizioni.merged(todo, grp)
@@ -87,6 +87,14 @@ def act(db, lid: int, azione: str) -> dict:
     r = db.conn.execute("SELECT * FROM letture WHERE id = ?", (lid,)).fetchone()
     if r is None:
         raise KeyError("lettura sconosciuta")
+    if azione == "nonletto":
+        out = letture_diario.unread(db, lid)
+        data = dict(db.get_json(NASCOSTI) or {})                 # la serie non ripropone subito il prossimo
+        if _key(r):
+            data[_key(r)] = letture_diario._now()
+        data.pop(f"id:{lid}", None)
+        db.set_json(NASCOSTI, data)
+        return out
     if azione == "togli":
         data = dict(db.get_json(NASCOSTI) or {})
         data[_key(r) or f"id:{lid}"] = letture_diario._now()
@@ -95,7 +103,7 @@ def act(db, lid: int, azione: str) -> dict:
         db.set_json(NASCOSTI, data)
         return {"tolti": 1}
     if azione not in ("letto", "serie"):
-        raise ValueError("azione: letto, serie o togli")
+        raise ValueError("azione: letto, serie, togli o nonletto")
     rows = [r] if azione == "letto" or not r["serie"] else db.conn.execute(
         "SELECT * FROM letture WHERE categoria = ? AND serie = ? AND letto = 0", (r["categoria"], r["serie"])).fetchall()
     for x in rows:
@@ -108,7 +116,7 @@ def act(db, lid: int, azione: str) -> dict:
 
 def _brief(r) -> dict:
     return {"id": r["id"], "numero": r["numero"], "titolo": r["titolo"], "letto": bool(r["letto"]),
-            "iniziato": bool(r["pagina_letta"]) and not r["letto"]}
+            "iniziato": letture_diario.started(r)}
 
 
 def neighbours(db, lid: int) -> dict:

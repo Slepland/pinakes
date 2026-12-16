@@ -91,6 +91,29 @@ def reset_layout(db, lid: int) -> dict:
     return {}
 
 
+# ------------------------------------------------------------------ iniziato
+
+INIZIO_PAGINE = 3       # aprire un albo per la copertina o i metadati non lo fa «in lettura»: servono 3 pagine girate
+INIZIATO_SQL = f"letto = 0 AND pagina_letta >= {INIZIO_PAGINE}"
+
+
+def started(r) -> bool:
+    return not r["letto"] and (r["pagina_letta"] or 0) >= INIZIO_PAGINE
+
+
+def unread(db, lid: int) -> dict:
+    """«Non letto»: torna come mai aperto (pagina 0, da leggere). Se non l'avevi finito, toglie anche dal diario
+    l'inizio e le pagine, così non conta nelle statistiche; un albo finito tiene la sua lettura nella storia."""
+    r = db.conn.execute("SELECT * FROM letture WHERE id = ?", (lid,)).fetchone()
+    if r is None:
+        raise KeyError("lettura sconosciuta")
+    finished = db.conn.execute("SELECT 1 FROM letture_eventi WHERE lettura = ? AND tipo = 'finito'", (lid,)).fetchone()
+    if not finished:
+        db.conn.execute("DELETE FROM letture_eventi WHERE lettura = ? AND tipo IN ('inizio', 'pagine')", (lid,))
+    db.conn.execute("UPDATE letture SET pagina_letta = 0, letto = 0 WHERE id = ?", (lid,))
+    return {"azzerati": 1}
+
+
 # ------------------------------------------------------------------ sorprendimi
 
 def surprise(db, categoria: str | None = None, rng=random) -> dict | None:
@@ -164,7 +187,7 @@ def stats(db, categoria: str | None = None, months: int = 12, today: datetime | 
     base = "SELECT COUNT(*) FROM letture l WHERE 1=1" + where
     totale = db.conn.execute(base, args).fetchone()[0]
     letti = db.conn.execute(base + " AND l.letto = 1", args).fetchone()[0]
-    in_corso = db.conn.execute(base + " AND l.letto = 0 AND l.pagina_letta > 0", args).fetchone()[0]
+    in_corso = db.conn.execute(base + f" AND l.letto = 0 AND l.pagina_letta >= {INIZIO_PAGINE}", args).fetchone()[0]
     series = defaultdict(lambda: [0, 0])
     for r in db.conn.execute("SELECT l.categoria, l.serie, l.letto FROM letture l WHERE l.tipo = 'fumetto' AND l.serie IS NOT NULL" + where, args):
         series[(r["categoria"], r["serie"])][0] += 1

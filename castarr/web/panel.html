@@ -305,6 +305,8 @@
         border: 1px solid var(--tblr-border-color); background: var(--tblr-bg-surface-tertiary); user-select: none; }
     .chip.on { background: var(--tblr-primary); border-color: var(--tblr-primary); color: #fff; }
     .chip.off { opacity: .4; cursor: not-allowed; text-decoration: line-through; }
+    .pill.fmt-pill { display: inline-flex; align-items: center; gap: .15rem; font-size: .65rem; }
+    .pill.fmt-pill .ti { font-size: .8rem; }
     .fmt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .75rem; }
     .fmt-card { border: 1px solid var(--tblr-border-color); border-radius: .6rem; padding: .9rem; cursor: pointer; position: relative; background: var(--tblr-bg-surface); }
     .fmt-card:hover { border-color: var(--tblr-primary); }
@@ -1173,9 +1175,18 @@
         if (!badge && it._copie && it._copie.length > 1) { badge = it._copie.length + ' copie'; }
         var art = coverArt(it.id, it.tipo);
         var badges = h('div', { class: 'badges' }, [badge ? h('span', { class: 'pill' }, badge) : h('span'),
-            it.letto ? h('span', { class: 'pill ok' }, 'letto') : (it.pagina ? h('span', { class: 'pill info' }, 'iniziato') : null)]);
+            it.letto ? h('span', { class: 'pill ok' }, 'letto') : (started(it) ? h('span', { class: 'pill info' }, 'iniziato') : null)]);
         art.appendChild(badges);
         return h('div', { class: 'tile', onclick: onclick }, [art, h('div', { class: 'tt' }, title), sub ? h('div', { class: 'ts' }, sub) : null]);
+    }
+    // aprire un albo per la copertina o i dati non lo fa «iniziato»: servono 3 pagine (come INIZIO_PAGINE nel core)
+    function started(it) { return !it.letto && (it.pagina || 0) >= 3; }
+    // il formato del file, con un'icona: nella pagina della serie, su ogni numero
+    function fmtPill(it) {
+        var f = (it.formato || (it.file || '').split('.').pop() || '').toLowerCase();
+        if (!f || f.length > 5) { return null; }
+        var ic = { cbz: 'file-zip', cbr: 'file-zip', cb7: 'file-zip', cbt: 'file-zip', pdf: 'file-type-pdf', epub: 'book', mobi: 'book', azw3: 'book' }[f] || 'file';
+        return h('span', { class: 'pill fmt-pill', title: 'File ' + f.toUpperCase() }, [icon(ic), f.toUpperCase()]);
     }
     // sotto un albo della pagina di una serie: «Segna letto» / «Letto» (un clic lo rimette da leggere), senza aprire
     // la scheda; «Continua a leggere» propone poi il numero dopo
@@ -3110,6 +3121,9 @@
                 h('div', { class: 'hrow mt-3' }, [h('button', { class: 'btn btn-primary', onclick: function () { openReader(Object.assign(it, d), function () { reopen(it); }); } },
                     [icon('book-2'), d.pagina && !d.letto ? 'Continua (' + (d.formato === 'epub' ? 'capitolo ' : 'pagina ') + (d.pagina + 1) + ')' : 'Leggi']),
                     h('label', { class: 'hrow', style: 'margin:0' }, [letto, 'Letto']),
+                    d.pagina || d.letto ? h('button', { class: 'btn', title: 'L’avevi aperto solo per guardarlo? Torna come mai aperto: pagina 1, da leggere, fuori da «Continua a leggere»',
+                        onclick: function () { api('POST', 'letture/continua', { id: d.id, azione: 'nonletto' }).then(function () { it.pagina = 0; it.letto = false; toast('Non letto: torna come mai aperto'); if (after) { after(); } reopen(it); }, fail); } },
+                        [icon('rotate-2'), 'Non letto']) : null,
                     d.agente ? h('button', { class: 'btn', title: 'L’agente guarda le prime pagine e propone serie, numero, titolo, autore...', onclick: function () { recognize(d, it, function () { reopen(it); }); } },
                         [icon('wand'), d.tipo === 'libro' ? 'Scaffali e dati con l’agente' : 'Riconosci con l’agente']) : null,
                     d.fonte_dati ? h('button', { class: 'btn', title: 'Propone i dati da ' + d.fonte_dati, onclick: function () { recognize(d, it, function () { reopen(it); }, null, d.fonte_dati); } },
@@ -3235,7 +3249,7 @@
             st.serie = openSerie || null;              // si riapre dentro una serie (es. dopo «Modifica serie»)
             delete st.etichetta; delete st.scaffale; if (st.ordine === 'etichetta') { st.ordine = 'scaffale'; }   // salvati prima del #60
             function save() { var c = Object.assign({}, st); delete c.serie; localStorage.setItem(KEY, JSON.stringify(c)); }
-            function reading(it) { return !it.letto && it.pagina > 0; }
+            function reading(it) { return started(it); }
             function decade(it) { return it.anno ? Math.floor(it.anno / 10) * 10 : null; }
             function who(it) { return comics ? it.editore : it.autore; }
 
@@ -3352,7 +3366,7 @@
                 q.value = ''; fmt.value = ''; chi.value = ''; dec.value = ''; seg(stato, 'stato', STATI); draw(); };
             function active() { return ['q', 'formato', 'chi', 'decennio'].filter(function (k) { return st[k]; }).length + (st.stato !== 'tutti' ? 1 : 0); }
             function match(it) {
-                if (st.stato === 'da' && (it.letto || it.pagina > 0)) { return false; }
+                if (st.stato === 'da' && (it.letto || started(it))) { return false; }
                 if (st.stato === 'in' && !reading(it)) { return false; }
                 if (st.stato === 'letti' && !it.letto) { return false; }
                 if (st.formato && (it.formato || '').toUpperCase() !== st.formato) { return false; }
@@ -3440,7 +3454,7 @@
                     return;
                 }
                 if (comics && !st.serie && st.gruppo && st.gruppo !== 'serie') {     // per autore, editore o stato: le serie dentro ogni gruppo
-                    var STAT = function (it) { return it.letto ? 'Letti' : it.pagina > 0 ? 'In lettura' : 'Da leggere'; };
+                    var STAT = function (it) { return it.letto ? 'Letti' : started(it) ? 'In lettura' : 'Da leggere'; };
                     var keyOf = { autore: function (it) { return it.autore || 'Autore sconosciuto'; }, editore: function (it) { return it.editore || 'Editore sconosciuto'; }, stato: STAT }[st.gruppo];
                     var groups = {};
                     items.forEach(function (it) { var g = keyOf(it); ((groups[g] = groups[g] || {})[it.serie || NOSERIE] = groups[g][it.serie || NOSERIE] || []).push(it); });
@@ -3604,6 +3618,11 @@
                     var tiles = function (list, holes, ed) {
                         var cells = list.map(function (it) {
                             var el = bookTile(it, numLabel(it) || it.file, it.titolo || (it.anno ? String(it.anno) : ''), function () { letturaSheet(it, draw); });
+                            var fp = fmtPill(it), bs = el.querySelector('.badges');
+                            if (fp && bs) {                // in alto a sinistra, accanto alle «copie» se ci sono
+                                var b0 = bs.firstChild;
+                                bs.replaceChild(b0.textContent ? h('span', { style: 'display:flex;gap:.25rem' }, [fp, b0.cloneNode(true)]) : fp, b0);
+                            }
                             el.appendChild(readToggle(it, draw));
                             return { k: numKey(it), el: el };
                         });
@@ -5667,6 +5686,7 @@
                             ['circle-check', 'Segna letto', function () { act('letto', name + ': letto'); }],
                             x.serie ? ['checks', 'Ho letto tutta la serie', function () { act('serie', x.serie + ': letta tutta'); }] : undefined,
                             ['info-circle', 'Apri la scheda', function () { letturaSheet(x); }],
+                            x.prossimo ? undefined : ['rotate-2', 'Non letto', function () { act('nonletto', name + ': non letto, torna come mai aperto'); }],
                             null,
                             ['eye-off', 'Togli da qui', function () { act('togli', name + ': tolto da Continua a leggere'); }]
                         ], 'Segna letto o togli');
