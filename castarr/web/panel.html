@@ -2840,6 +2840,36 @@
     // issue #41: chi sa cercare un fumetto o un libro nelle fonti (un plugin) lo dice con l'aggancio «letture.cerca»:
     // (cosa: {id} | {categoria, serie, numero, edizione} | {categoria, serie, tutti}) -> funzione(titolo, dopo) che cerca
     function readingSearch(what) { return perm('aggiungi') ? pluginHooks('letture.cerca', [what])[0] || null : null; }
+    // In cima alla pagina di un albo (o di un libro di una serie): la serie, il precedente e il successivo, il primo e
+    // l'ultimo, il primo da leggere. Tasti ← → (fuori dai campi di testo) per il precedente e il successivo.
+    function readingNav(d) {
+        var bar = h('div', { class: 'hrow mb-2 reading-nav', style: 'flex-wrap:wrap;gap:.4rem' });
+        if (!d.serie) { return bar; }
+        api('GET', 'letture/vicini?id=' + d.id).then(function (v) {
+            if (!v.albi || v.albi < 2) { return; }
+            function lab(x) { return x.numero ? numLabel(x) : (x.titolo || 'albo'); }
+            function link(x, ic, text, title) {
+                return x ? h('button', { class: 'btn btn-sm', title: title + (x.titolo ? ': ' + x.titolo : ''), onclick: function () { go('lettura:' + x.id); } },
+                    [icon(ic), text]) : null;
+            }
+            bar.appendChild(h('button', { class: 'btn btn-sm btn-ghost-secondary', onclick: function () { go('letserie:' + encodeURIComponent(v.categoria + '/' + v.serie)); } },
+                [icon('books'), v.serie + (v.edizione ? ' · ' + v.edizione : '')]));
+            bar.appendChild(h('span', { class: 'small muted' }, v.posizione + ' di ' + v.albi));
+            [link(v.primo, 'player-skip-back', lab(v.primo), 'Il primo'), link(v.precedente, 'chevron-left', lab(v.precedente), 'Il precedente'),
+                link(v.successivo, 'chevron-right', lab(v.successivo), 'Il successivo'), link(v.ultimo, 'player-skip-forward', lab(v.ultimo), 'L’ultimo'),
+                v.da_leggere && (!v.successivo || v.da_leggere.id !== v.successivo.id)
+                    ? link(v.da_leggere, 'book-2', (v.da_leggere.iniziato ? 'Riprendi ' : 'Da leggere: ') + lab(v.da_leggere), 'Il primo non letto della serie') : null
+            ].forEach(function (b) { if (b) { bar.appendChild(b); } });
+            function key(e) {
+                if (!document.body.contains(bar)) { document.removeEventListener('keydown', key); return; }
+                if (/^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || '') || e.altKey || e.ctrlKey || e.metaKey || document.querySelector('.modal.show, .reader')) { return; }
+                var x = e.key === 'ArrowLeft' ? v.precedente : e.key === 'ArrowRight' ? v.successivo : null;
+                if (x) { e.preventDefault(); document.removeEventListener('keydown', key); go('lettura:' + x.id); }
+            }
+            document.addEventListener('keydown', key);
+        }, function () {});
+        return bar;
+    }
     function letturaSheet(it, after, target) {
         if (!target) { LAST_LETTURA[it.id] = it; closeModal(); go('lettura:' + it.id); return; }
         it = Object.assign({}, LAST_LETTURA[it.id] || {}, it);
@@ -2850,6 +2880,7 @@
         api('GET', 'letture/' + it.id).then(function (d) {
             if (current !== myTab) { return; }
             box.innerHTML = '';
+            box.appendChild(readingNav(d));
             setPageTitle(d.categoria || (d.tipo === 'libro' ? 'Libri' : 'Fumetti'), d.tipo === 'libro' ? (d.titolo || d.file) : [d.serie || '', numLabel(d)].join(' ').trim());
             var art = h('div', { class: 'poster sheet-cover' }, d.tipo === 'libro' ? '📖' : '📚');
             apiBlob('letture/' + d.id + '/copertina').then(function (u) { art.innerHTML = ''; art.appendChild(h('img', { src: u, style: 'width:100%;height:100%;object-fit:cover' })); }, function () {});
@@ -3014,11 +3045,8 @@
                     return bookTile(it, itemTitle(it), [it.arrivo, it.aggiunto ? day(it.aggiunto) : null].filter(Boolean).join(' · '),
                         function () { letturaSheet(it, function () { lettureView(nome); }); });
                 });
-                var going = all.filter(reading).sort(function (a, b) { return String(b.letto_il || b.aggiunto || '').localeCompare(String(a.letto_il || a.aggiunto || '')); });
-                topSection('continua', 'Continua a leggere', 'player-play', going, function (it) {
-                    return bookTile(it, itemTitle(it), (it.formato === 'epub' ? 'capitolo ' : 'pagina ') + (it.pagina + 1) + (it.pagine ? ' di ' + it.pagine : '') +
-                        (it.letto_il ? ' · ' + day(it.letto_il) : ''), function () { openReader(it, function () { lettureView(nome); }); });
-                });
+                // iniziati e prossimo albo delle serie in lettura, con il menu «…» (come nella Home)
+                main.appendChild(h('div', { class: 'mb-3' }, readingContinueStrip(nome, function () { lettureView(nome); })));
             }
 
             if (!seriesMode) {            // i consigli stanno in «Per te → Letture consigliate»
@@ -5265,6 +5293,46 @@
         load();
         return box;
     }
+    // «Continua a leggere», come «Continua a guardare»: gli albi e i libri iniziati, poi il prossimo albo delle serie che
+    // stai leggendo. Un clic apre il lettore; il menu «…» segna letto, segna letta la serie o lo toglie da qui.
+    // Nella Home tutti i cataloghi, nella pagina di un catalogo solo quello (categoria).
+    function readingContinueStrip(categoria, after) {
+        var box = h('div');
+        function load() {
+            api('GET', 'letture/continua' + (categoria ? '?categoria=' + encodeURIComponent(categoria) : '')).then(function (list) {
+                box.innerHTML = '';
+                if (!list.length) { return; }
+                box.appendChild(dashH('Continua a leggere', 'Riprendi da dove eri rimasto, o leggi il prossimo albo della serie.'));
+                box.appendChild(capStrip(h('div', { class: 'strip one-row' }, list.map(function (x) {
+                    var name = x.tipo === 'libro' ? (x.titolo || x.file) : [x.serie, numLabel(x)].filter(Boolean).join(' ') || x.titolo || x.file;
+                    var sub = x.prossimo ? 'prossimo' + (x.tipo === 'libro' && x.serie ? ' di ' + x.serie : '')
+                        : (x.formato === 'epub' ? 'capitolo ' : 'pagina ') + (x.pagina + 1) + (x.pagine ? ' di ' + x.pagine : '');
+                    var t = bookTile(x, name, sub, function () { openReader(x, function () { load(); if (after) { after(); } }); });
+                    var art = t.querySelector('.art');
+                    if (x.progresso) { art.appendChild(h('div', { class: 'cw-bar', style: 'position:absolute;left:0;bottom:0;height:4px;background:var(--tblr-primary);width:' + Math.round(100 * x.progresso) + '%' })); }
+                    art.appendChild(h('span', { class: 'cw-play' }, icon('book-2')));
+                    if (!kidMode()) {
+                        var act = function (azione, msg) {
+                            api('POST', 'letture/continua', { id: x.id, azione: azione }).then(function () { toast(msg); load(); if (after) { after(); } }, fail);
+                        };
+                        var lm = menu([
+                            ['circle-check', 'Segna letto', function () { act('letto', name + ': letto'); }],
+                            x.serie ? ['checks', 'Ho letto tutta la serie', function () { act('serie', x.serie + ': letta tutta'); }] : undefined,
+                            ['info-circle', 'Apri la scheda', function () { letturaSheet(x); }],
+                            null,
+                            ['eye-off', 'Togli da qui', function () { act('togli', name + ': tolto da Continua a leggere'); }]
+                        ], 'Segna letto o togli');
+                        lm.classList.add('tile-menu');
+                        lm.addEventListener('click', function (e) { e.stopPropagation(); });
+                        art.appendChild(lm);
+                    }
+                    return t;
+                })), 12));
+            }, function () {});
+        }
+        load();
+        return box;
+    }
     // Fumetti e libri nella Home: i numeri di ogni catalogo accanto a quelli di film e serie, gli arrivati da poco e i
     // prossimi numeri dei fumetti (uscito o in uscita). Solo dal catalogo: quello che sta arrivando lo dicono i plugin
     // (aggancio «home.letture» (dati) -> elemento, es. le novità nei gruppi di un plugin)
@@ -5309,6 +5377,7 @@
         box.appendChild(abbHomeBox());
         box.appendChild(scioltiHomeBox());
         box.appendChild(continueStrip());
+        box.appendChild(readingContinueStrip(null));
         api('GET', 'stato').then(function (s) {
             var up = s.plugin_aggiornabili || [];
             if (up.length && perm('amministra')) {
