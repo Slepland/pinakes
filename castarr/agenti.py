@@ -24,6 +24,8 @@ AGENTI = {
     "riconcilia": ("Riconcilia serie", ("Propone come sono numerate su disco le stagioni di una serie (blocchi, numeri assoluti) "
                                         "quando Pinakes non riesce da solo; il piano lo controlla e lo calcola Pinakes. "
                                         "Conviene un modello più forte di Haiku.")),
+    "plugin": ("Plugin", ("Le richieste dei plugin installati, ognuna con la skill che porta il plugin (per esempio provare e "
+                          "correggere qualcosa che il plugin gestisce). Senza plugin che la usano non fa niente.")),
 }
 PROVIDER = {
     "anthropic": {"nome": "Anthropic (Claude)", "tipi": ["abbonamento", "chiave"], "modello": "claude-haiku-5-5"},

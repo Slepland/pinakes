@@ -241,3 +241,25 @@ def riconcilia(settings, dati: dict) -> dict:
     if res.get("errore"):
         raise RuntimeError(f"agente: {res['errore']}")
     return res
+
+
+def plugin(settings, skill: dict, dati: dict, timeout: int = 700) -> dict:
+    """Una richiesta di un plugin con la sua skill: skill={"nome", "testo"} (il testo di SKILL.md, portato dal plugin),
+    dati: il JSON da dare all'agente. Ritorna il JSON che la skill chiede. L'agente ha solo gli strumenti in lettura
+    (ricerca web e lettura di pagine): quello che propone lo controlla e lo applica il plugin."""
+    a = _pronto(settings)
+    req = urllib.request.Request(a["url"].rstrip("/") + "/plugin", data=_body(settings, "plugin", {"skill": skill, "dati": dati}),
+                                 headers={"X-Api-Key": a["chiave"], "Content-Type": "application/json"})
+    try:
+        res = json.load(urllib.request.urlopen(req, timeout=timeout))
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.load(e).get("errore")
+        except Exception:  # noqa: BLE001
+            msg = None
+        raise RuntimeError(msg or f"agente: errore {e.code}{' (è aggiornato?)' if e.code == 404 else ''}") from e
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        raise RuntimeError(f"agente: {e}") from e
+    if res.get("errore"):
+        raise RuntimeError(f"agente: {res['errore']}")
+    return res
