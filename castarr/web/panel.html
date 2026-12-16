@@ -5201,6 +5201,43 @@
         load();
         return box;
     }
+    // Fumetti e libri nella Home: i numeri di ogni catalogo accanto a quelli di film e serie, gli arrivati da poco e i
+    // prossimi numeri dei fumetti (uscito o in uscita). Solo dal catalogo: quello che sta arrivando lo dicono i plugin
+    // (aggancio «home.letture» (dati) -> elemento, es. le novità nei gruppi di un plugin)
+    function readingsHome(stats) {
+        var box = h('div');
+        api('GET', 'letture/home').then(function (r) {
+            if (!r.cataloghi.length) { return; }
+            r.cataloghi.forEach(function (c) {
+                var comics = c.tipo === 'fumetto';
+                var sub = [comics && c.serie ? c.serie + ' serie' : null, c.in_lettura ? c.in_lettura + ' in lettura' : null,
+                    c.nuovi_settimana ? c.nuovi_settimana + ' nuovi in settimana' : null].filter(Boolean).join(' · ');
+                var card = statCard(comics ? 'books' : 'book', c.totale, c.nome.toLowerCase(), sub);
+                card.style.cursor = 'pointer'; card.title = 'Apri ' + c.nome;
+                card.onclick = function () { go('let:' + encodeURIComponent(c.nome)); };
+                stats.appendChild(card);
+            });
+            function label(it) {
+                return it.tipo === 'fumetto' ? [it.serie, numLabel(it)].filter(Boolean).join(' ') || it.titolo || it.file : (it.titolo || it.file);
+            }
+            if (r.nuovi.length) {
+                box.appendChild(dashH('Fumetti e libri arrivati da poco', (r.nuovi_totale > r.nuovi.length ? r.nuovi_totale + ' negli ultimi tre mesi, ecco gli ultimi' : 'Gli ultimi entrati nei tuoi cataloghi') + '.'));
+                box.appendChild(capStrip(h('div', { class: 'strip one-row' }, r.nuovi.map(function (it) {
+                    return bookTile(it, label(it), [it.arrivo, it.aggiunto ? whenDay(it.aggiunto) : null].filter(Boolean).join(' · '),
+                        function () { letturaSheet(it, function () { go('home'); }); });
+                })), 12));
+            }
+            if (r.uscite.length) {
+                box.appendChild(dashH('Uscite dei fumetti', 'Il prossimo numero delle serie che leggi, annunciato su ComicVine.'));
+                box.appendChild(capStrip(h('div', { class: 'strip one-row' }, r.uscite.map(function (u) {
+                    return bookTile({ id: u.copertina_id, tipo: 'fumetto' }, u.serie + ' n. ' + u.numero, (u.uscito ? 'uscito il ' : 'esce il ') + whenDay(u.data),
+                        function () { go('letserie:' + encodeURIComponent(u.categoria + '/' + u.serie)); }, u.uscito ? 'uscito' : null);
+                })), 12));
+            }
+            pluginHooks('home.letture', [r]).forEach(function (el) { box.appendChild(el); });
+        }, function () {});
+        return box;
+    }
     function dashboard(lib) {
         var box = h('div');
         var warn = h('div');
@@ -5227,13 +5264,16 @@
         lib.serie.concat(lib.film).forEach(function (x) { if (x.spazio) { space += (x.spazio.principale || 0) + (x.spazio.archivio || 0); } });
         // issue #50: senza fonte di dati e senza titoli, film e serie non hanno niente da mostrare (lo dice la domanda in alto)
         var video = !noSource() || lib.serie.length || lib.film.length;
-        if (video) box.appendChild(h('div', { class: 'stats' }, [
+        var stats = h('div', { class: 'stats' });
+        if (video) [
             statCard('device-tv', lib.serie.length, 'serie', lib.serie.filter(function (s) { return s.monitorata; }).length + ' seguite'),
             statCard('movie', lib.film.length, 'film', lib.film.filter(function (m) { return m.file; }).length + ' su disco'),
             statCard('player-play', lib.serie.reduce(function (a, s) { return a + (s.su_disco || 0); }, 0), 'episodi su disco', ''),
-            statCard('database', lib.pesi_pronti ? gbText(space) : '…', 'spazio occupato', lib.pesi_pronti ? '' : 'calcolo in corso')]));
+            statCard('database', lib.pesi_pronti ? gbText(space) : '…', 'spazio occupato', lib.pesi_pronti ? '' : 'calcolo in corso')].forEach(function (c) { stats.appendChild(c); });
+        box.appendChild(stats);
         // le strisce dei plugin (es. cosa sta arrivando): aggancio «home.strisce» () -> elemento (si può riempire dopo)
         pluginHooks('home.strisce', []).forEach(function (el) { box.appendChild(el); });
+        box.appendChild(readingsHome(stats));
         // cosa stiamo aspettando: i titoli seguiti con la prossima uscita in calendario
         var waiting = lib.serie.map(function (s) { return [s, 'serie', s.monitorata]; }).concat(lib.film.map(function (m) { return [m, 'film', m.monitorato]; }))
             .filter(function (p) { return p[2] && p[0].prossima && p[0].prossima.data; })

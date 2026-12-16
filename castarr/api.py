@@ -2437,6 +2437,8 @@ class App(PanelMixin):
             d = letture.row_dict(r)
             d.pop("trama", None)
             return 200, d
+        if method == "GET" and rest == ["home"]:            # la Home: numeri, arrivati da poco e uscite di fumetti e libri
+            return 200, self.letture_home()
         if method == "GET" and rest == ["statistiche"]:     # issue #12
             from castarr import letture_diario
             with self.db() as db:
@@ -3408,6 +3410,57 @@ class App(PanelMixin):
                 "scaffali_serie": {k.split("/", 1)[1]: v for k, v in tag_series.items() if k.startswith(nome + "/")}}
 
     NUOVE_GIORNI = 90
+    HOME_NUOVI = 24                                   # quanti arrivati da poco mostra la Home
+    HOME_SETTIMANA = 7
+
+    def letture_home(self) -> dict:
+        """Fumetti e libri nella Home, solo dal catalogo (Pinakes resta senza download): per ogni catalogo quanti
+        sono, quante serie, letti e in lettura; gli ultimi arrivati di tutti i cataloghi (con «da dove», se lo dice un
+        plugin); i fumetti delle serie in corso con il prossimo numero annunciato (uscito o in uscita, da ComicVine)."""
+        from castarr import letture_diario
+        cats = letture.categories(self.settings)
+        out: dict = {"cataloghi": [], "nuovi": [], "uscite": []}
+        if not cats:
+            return out
+        today = datetime.now(timezone.utc).date().isoformat()
+        week = datetime.now(timezone.utc) - timedelta(days=self.HOME_SETTIMANA)
+        fresh_all: list = []
+        with self.db() as db:
+            for c in cats:
+                nome, tipo = c["nome"], letture.KINDS[c["tipo"]]
+                rows = db.conn.execute("SELECT * FROM letture WHERE categoria = ?", (nome,)).fetchall()
+                items = [letture.row_dict(r) for r in rows]
+                for it in items:
+                    it.pop("trama", None)
+                fresh = self._letture_nuove(db, nome, items, rows)
+                by_id = {it["id"]: it for it in items}
+                for i in fresh:
+                    fresh_all.append(by_id[i])
+                series: dict = {}
+                for it in items:
+                    if it["serie"]:
+                        series.setdefault(it["serie"], []).append(it["numero"])
+                out["cataloghi"].append({
+                    "nome": nome, "tipo": tipo, "totale": len(items), "serie": len(series),
+                    "letti": sum(1 for it in items if it["letto"]),
+                    "in_lettura": sum(1 for it in items if not it["letto"] and it["pagina"] > 0),
+                    "nuovi_settimana": sum(1 for i in fresh if (_parse_iso(by_id[i]["aggiunto"]) or week) > week)})
+                if tipo != "fumetto":
+                    continue
+                info = letture_diario.series_info(db, nome)
+                for serie, nums in series.items():
+                    nx = letture_diario.next_issue(nums, info.get(serie))
+                    if not nx or not nx.get("data"):          # solo i numeri annunciati, con la data
+                        continue
+                    out["uscite"].append({"categoria": nome, "serie": serie, "numero": nx["numero"], "data": nx["data"],
+                                          "uscito": str(nx["data"])[:10] <= today,
+                                          "copertina_id": max((it for it in items if it["serie"] == serie),
+                                                              key=lambda x: x["aggiunto"] or "")["id"]})
+        fresh_all.sort(key=lambda it: it.get("aggiunto") or "", reverse=True)
+        out["nuovi"] = fresh_all[:self.HOME_NUOVI]
+        out["nuovi_totale"] = len(fresh_all)
+        out["uscite"].sort(key=lambda x: str(x["data"]))
+        return out
 
     @staticmethod
     def _letture_origins(db, paths: list[str]) -> dict:
