@@ -323,3 +323,21 @@ def rinomina_file(db, settings, categoria: str, serie: str, ids: list[int], appl
                 db.conn.execute("UPDATE letture SET fonte = ? WHERE id = ?", (r["fonte"], r["id"]))
             db.conn.commit()
     return p
+
+
+def serie_della_libreria(res: dict, attuale: str | None, esistenti: list[str]) -> str | None:
+    """La serie proposta dal riconoscimento, con il nome ESATTO di una serie che c'è già nel catalogo.
+    - stesso nome a meno di maiuscole, articoli, trattini: quello del catalogo;
+    - l'agente ha lasciato la serie com'era (o niente) ma nelle note o nel titolo c'è una serie del catalogo più precisa
+      che la contiene («Dylan Dog» → «Dylan Dog Color Fest»): quella."""
+    prop = (res.get("serie") or "").strip() or None
+    by = {_norm(n): n for n in esistenti if _norm(n)}
+    if prop and _norm(prop) != _norm(attuale):
+        return by.get(_norm(prop), prop)
+    base = _norm(prop or attuale)
+    testo = _norm(" ".join(str(res.get(k) or "") for k in ("note", "titolo", "trama")))
+    if base and testo:
+        piu = [n for k, n in by.items() if k != base and ((k.startswith(base) and k in testo) or (base + k) in testo)]
+        if piu:
+            return max(piu, key=len)
+    return by.get(_norm(prop), prop) if prop else None

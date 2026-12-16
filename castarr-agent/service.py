@@ -69,8 +69,11 @@ def prompt_riconosci(r,files):
     scaff=("Scaffali (più o meno i generi o le saghe) dove metterlo: proponi da 1 a 4 scaffali in «scaffali». Usa di preferenza quelli già "
            "in uso in questa libreria, scritti esattamente così: "+("; ".join(esistenti) if esistenti else "(nessuno, per ora)")+
            ". Proponine uno nuovo solo se nessuno di questi va bene (breve, in italiano, con l'iniziale maiuscola, es. «Fantascienza»).")
+    sv=[str(x)[:120] for x in (r.get("serie_esistenti") or [])[:500]]
+    serie=("Serie che ci sono già in questo catalogo: "+"; ".join(sv)+". Se l'albo è di una di queste, usa il suo nome ESATTO in «serie». "
+           "Attenzione alle testate a sé (Color Fest, Speciale, Almanacco, Maxi, Gigante, Magazine...): sono serie diverse dalla serie regolare.") if sv else ""
     # «etichette»: il nome di prima del #60, per i prompt personalizzati salvati prima
-    return render("riconosci",{"cosa":cosa,"file":r.get("file",""),"cartella":r.get("cartella",""),"attuali":att,"pagine":pag,"testo":testo,"T":T,"scaffali":scaff,"etichette":scaff},r.get("prompt"))
+    return render("riconosci",{"cosa":cosa,"file":r.get("file",""),"cartella":r.get("cartella",""),"attuali":att,"pagine":pag,"testo":testo,"T":T,"scaffali":scaff,"etichette":scaff,"serie_esistenti":serie},r.get("prompt"))
 
 def riconosci(r):
     import base64

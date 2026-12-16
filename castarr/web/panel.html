@@ -2856,8 +2856,14 @@
             var fields = d.tipo === 'libro' ? [['titolo', 'Titolo'], ['autore', 'Autore'], ['serie', 'Serie'], ['numero', 'Numero nella serie'], ['editore', 'Editore'], ['anno', 'Anno'], ['ordine', 'Ordine di lettura (nella serie)']]
                 : [['serie', 'Serie'], ['edizione', 'Edizione (es. Deluxe, ristampa; vuoto = unica)'], ['numero', 'Numero'], ['titolo', 'Titolo dell’albo'], ['autore', 'Autore'], ['editore', 'Editore'], ['anno', 'Anno'], ['ordine', 'Ordine di lettura (es. 12.5 = fra il 12 e il 13)']];
             var inputs = {}, form = h('div', { class: 'form' });
+            // la serie: si sceglie fra quelle del catalogo (menu che si filtra scrivendo) o se ne scrive una nuova
+            var serieList = 'serie-catalogo-' + d.id, serieDl = h('datalist', { id: serieList });
+            api('GET', 'letture/serie?categoria=' + encodeURIComponent(d.categoria || '')).then(function (r) {
+                (r.serie || []).forEach(function (x) { serieDl.appendChild(h('option', { value: x.serie }, x.albi + (x.albi === 1 ? ' albo' : ' albi'))); });
+            }, function () {});
+            form.appendChild(serieDl);
             fields.forEach(function (f) {
-                var el = h('input', { type: 'text' }); el.value = d[f[0]] == null ? '' : d[f[0]];
+                var el = h('input', f[0] === 'serie' ? { type: 'text', list: serieList, placeholder: 'scegli una serie del catalogo o scrivine una nuova', autocomplete: 'off' } : { type: 'text' }); el.value = d[f[0]] == null ? '' : d[f[0]];
                 inputs[f[0]] = el;
                 form.appendChild(h('label', { class: 'k' }, f[1])); form.appendChild(el);
             });
