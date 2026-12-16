@@ -1313,14 +1313,26 @@
     }
 
     // «Riconosci»: l'agente guarda le prime pagine e propone i dati; si applica solo quello che spunti
-    function recognize(d, it, after, done, source) {
+    function recognize(d, it, after, done, source, extra) {
         var ext = !!source;
         var box = h('div', {}, [h('p', {}, ext ? 'Cerco i dati su ' + source + '…' : 'L’agente sta guardando le prime pagine' + (d.tipo === 'libro' ? ' e l’inizio del testo' : '') + '. Di solito ci vuole un minuto o due.'),
             h('div', { class: 'progress progress-sm' }, h('div', { class: 'progress-bar progress-bar-indeterminate' }))]);
-        modal((ext ? 'Dati da ' + source : 'Riconosci') + ': ' + d.file, box);
-        api('POST', 'letture/' + d.id + (ext ? '/metadati' : '/riconosci'), {}).then(function (job) {
+        modal((ext ? 'Dati da ' + source : 'Riconosci') + ': ' + d.file, box, false, false, !ext);
+        api('POST', 'letture/' + d.id + (ext ? '/metadati' : '/riconosci'), extra || {}).then(function (job) {
             waitJob(job.id, function (j) {
                 box.innerHTML = '';
+                // parlare con l'agente: un'indicazione («è un Color Fest», «il numero è 11») e si rifà il riconoscimento;
+                // le indicazioni restano per questo albo finché non le togli
+                if (!ext) {
+                    var ind = (j.dettagli && j.dettagli.indicazioni) || [], say = h('textarea', { class: 'form-control form-control-sm', rows: 2, placeholder: 'Se l’agente ha sbagliato, diglielo: es. «è un Dylan Dog Color Fest», «il numero è l’11, il 2001 è l’anno»' });
+                    box.appendChild(h('div', { class: 'mb-2 pb-2', style: 'border-bottom:1px solid var(--tblr-border-color)' }, [h('div', { class: 'fw-bold small mb-1' }, [icon('message-circle'), ' Parla con l’agente']),
+                        ind.length ? h('div', { class: 'small mb-1' }, [h('span', { class: 'muted' }, 'Gli hai già detto: '), ind.join(' · ')]) : null, say,
+                        h('div', { class: 'hrow mt-1' }, [h('button', { class: 'btn btn-sm btn-primary', onclick: function () {
+                            if (!say.value.trim()) { toast('Scrivi cosa deve sapere l’agente'); say.focus(); return; }
+                            recognize(d, it, after, done, null, { indicazione: say.value.trim() });
+                        } }, [icon('send'), 'Rifai con questa indicazione']),
+                            ind.length ? h('button', { class: 'btn btn-sm', onclick: function () { recognize(d, it, after, done, null, { azzera_indicazioni: true }); } }, [icon('eraser'), 'Dimentica le indicazioni e rifai']) : null])]));
+                }
                 if (j.stato === 'errore' || !j.dettagli) { box.appendChild(h('div', { class: 'alert alert-warning' }, (ext ? source + ': ' : 'L’agente non ce l’ha fatta: ') + (j.messaggio || 'nessuna risposta'))); return; }
                 var p = j.dettagli, keys = ['serie', 'numero', 'titolo', 'autore', 'editore', 'anno', 'trama'], checks = {};
                 var label = { serie: 'Serie', numero: 'Numero', titolo: 'Titolo', autore: 'Autore', editore: 'Editore', anno: 'Anno', trama: 'Trama' };
