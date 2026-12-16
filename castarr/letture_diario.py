@@ -9,6 +9,9 @@
 - desideri e uscite (issue #13): kv «letture:desideri» {"scaffale|serie": [numeri]} e
   kv «letture:serie_info» {"scaffale|serie": {totale, stato}}; con il totale i mancanti arrivano
   fino all'ultima uscita, non solo fino all'ultimo albo che hai.
+- impaginazione del lettore a due pagine: kv «letture:impaginazione» {id lettura: {"pagina": vero/falso}}.
+  «vero» = da quella pagina parte una nuova coppia (la pagina prima resta da sola), «falso» = no,
+  anche se il lettore da solo l'avrebbe staccata. Così 2-3 invece di 1-2, e resta per l'albo.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 SEGNALIBRI = "letture:segnalibri"
 DESIDERI = "letture:desideri"
 SERIE_INFO = "letture:serie_info"
+IMPAGINAZIONE = "letture:impaginazione"
 
 
 def _now() -> str:
@@ -53,6 +57,38 @@ def remove_bookmark(db, lid: int, pagina: int) -> list[dict]:
         data.pop(str(lid))
     db.set_json(SEGNALIBRI, data)
     return bookmarks(db, lid)
+
+
+# ------------------------------------------------------------------ impaginazione (due pagine)
+
+def layout(db, lid: int) -> dict:
+    return dict((db.get_json(IMPAGINAZIONE) or {}).get(str(lid)) or {})
+
+
+def set_layout(db, lid: int, pagina: int, spezza) -> dict:
+    """Stacca (spezza=True) o riattacca (False) la pagina dalla precedente; None torna all'automatico."""
+    pagina = int(pagina)
+    if pagina < 1:
+        raise ValueError("la prima pagina è sempre da sola")
+    data = db.get_json(IMPAGINAZIONE) or {}
+    cur = dict(data.get(str(lid)) or {})
+    if spezza is None:
+        cur.pop(str(pagina), None)
+    else:
+        cur[str(pagina)] = bool(spezza)
+    if cur:
+        data[str(lid)] = cur
+    else:
+        data.pop(str(lid), None)
+    db.set_json(IMPAGINAZIONE, data)
+    return cur
+
+
+def reset_layout(db, lid: int) -> dict:
+    data = db.get_json(IMPAGINAZIONE) or {}
+    if data.pop(str(lid), None) is not None:
+        db.set_json(IMPAGINAZIONE, data)
+    return {}
 
 
 # ------------------------------------------------------------------ sorprendimi
