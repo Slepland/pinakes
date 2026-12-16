@@ -1313,14 +1313,26 @@
     }
 
     // «Riconosci»: l'agente guarda le prime pagine e propone i dati; si applica solo quello che spunti
-    function recognize(d, it, after, done, source) {
+    function recognize(d, it, after, done, source, extra) {
         var ext = !!source;
         var box = h('div', {}, [h('p', {}, ext ? 'Cerco i dati su ' + source + '…' : 'L’agente sta guardando le prime pagine' + (d.tipo === 'libro' ? ' e l’inizio del testo' : '') + '. Di solito ci vuole un minuto o due.'),
             h('div', { class: 'progress progress-sm' }, h('div', { class: 'progress-bar progress-bar-indeterminate' }))]);
-        modal((ext ? 'Dati da ' + source : 'Riconosci') + ': ' + d.file, box);
-        api('POST', 'letture/' + d.id + (ext ? '/metadati' : '/riconosci'), {}).then(function (job) {
+        modal((ext ? 'Dati da ' + source : 'Riconosci') + ': ' + d.file, box, false, false, !ext);
+        api('POST', 'letture/' + d.id + (ext ? '/metadati' : '/riconosci'), extra || {}).then(function (job) {
             waitJob(job.id, function (j) {
                 box.innerHTML = '';
+                // parlare con l'agente: un'indicazione («è un Color Fest», «il numero è 11») e si rifà il riconoscimento;
+                // le indicazioni restano per questo albo finché non le togli
+                if (!ext) {
+                    var ind = (j.dettagli && j.dettagli.indicazioni) || [], say = h('textarea', { class: 'form-control form-control-sm', rows: 2, placeholder: 'Se l’agente ha sbagliato, diglielo: es. «è un Dylan Dog Color Fest», «il numero è l’11, il 2001 è l’anno»' });
+                    box.appendChild(h('div', { class: 'mb-2 pb-2', style: 'border-bottom:1px solid var(--tblr-border-color)' }, [h('div', { class: 'fw-bold small mb-1' }, [icon('message-circle'), ' Parla con l’agente']),
+                        ind.length ? h('div', { class: 'small mb-1' }, [h('span', { class: 'muted' }, 'Gli hai già detto: '), ind.join(' · ')]) : null, say,
+                        h('div', { class: 'hrow mt-1' }, [h('button', { class: 'btn btn-sm btn-primary', onclick: function () {
+                            if (!say.value.trim()) { toast('Scrivi cosa deve sapere l’agente'); say.focus(); return; }
+                            recognize(d, it, after, done, null, { indicazione: say.value.trim() });
+                        } }, [icon('send'), 'Rifai con questa indicazione']),
+                            ind.length ? h('button', { class: 'btn btn-sm', onclick: function () { recognize(d, it, after, done, null, { azzera_indicazioni: true }); } }, [icon('eraser'), 'Dimentica le indicazioni e rifai']) : null])]));
+                }
                 if (j.stato === 'errore' || !j.dettagli) { box.appendChild(h('div', { class: 'alert alert-warning' }, (ext ? source + ': ' : 'L’agente non ce l’ha fatta: ') + (j.messaggio || 'nessuna risposta'))); return; }
                 var p = j.dettagli, keys = ['serie', 'numero', 'titolo', 'autore', 'editore', 'anno', 'trama'], checks = {};
                 var label = { serie: 'Serie', numero: 'Numero', titolo: 'Titolo', autore: 'Autore', editore: 'Editore', anno: 'Anno', trama: 'Trama' };
@@ -1340,7 +1352,7 @@
                         h('tbody', {}, rows)])));
                 }
                 if (tagProps.length) {
-                    box.appendChild(h('div', { class: 'small fw-bold mt-2 mb-1' }, [icon('books'), ' Scaffali']));
+                    box.appendChild(h('div', { class: 'small fw-bold mt-2 mb-1' }, [icon('books'), d.tipo !== 'libro' ? ' Scaffali della serie' : ' Scaffali']));
                     box.appendChild(h('div', { class: 'hrow' }, tagProps.map(function (t) {
                         var cb = h('input', { type: 'checkbox', class: 'form-check-input' }); cb.checked = true; tagChecks.push([cb, t]);
                         return h('label', { class: 'hrow small', style: 'margin:0' }, [cb, h('span', { class: 'tag-chip' }, t.nome), t.id ? null : h('span', { class: 'pill info' }, 'nuovo')]);
@@ -2479,13 +2491,13 @@
     }
 
     // Scaffali (issue #60, rivisto): raccolte trasversali di quello che hai già, di qualunque catalogo; voce di menù loro
-    function shelfEditor(tipo, ref, catalogo, after, titolo) {
+    function shelfEditor(tipo, ref, catalogo, after, titolo, etichetta) {
         var box = h('div', { class: 'tag-edit' });
         function load() {
             api('GET', 'scaffali?tipo=' + tipo + '&ref=' + encodeURIComponent(ref)).then(function (r) {
                 box.innerHTML = '';
                 var mine = r.scelti || [];
-                box.appendChild(h('span', { class: 'small muted' }, [icon('books'), ' Scaffali:']));
+                box.appendChild(h('span', { class: 'small muted' }, [icon('books'), ' ' + (etichetta || 'Scaffali:')]));
                 r.scaffali.filter(function (e) { return mine.indexOf(e.id) >= 0; }).forEach(function (e) {
                     box.appendChild(h('span', { class: 'tag-chip' }, [kidMode() ? e.nome : h('a', { href: '#scaffale:' + e.id, title: 'Apri lo scaffale: tutto quello che c’è dentro', style: 'color:inherit;text-decoration:none',
                         onclick: function (ev) { ev.preventDefault(); closeModal(); go('scaffale:' + e.id); } }, e.nome),
@@ -2856,8 +2868,14 @@
             var fields = d.tipo === 'libro' ? [['titolo', 'Titolo'], ['autore', 'Autore'], ['serie', 'Serie'], ['numero', 'Numero nella serie'], ['editore', 'Editore'], ['anno', 'Anno'], ['ordine', 'Ordine di lettura (nella serie)']]
                 : [['serie', 'Serie'], ['edizione', 'Edizione (es. Deluxe, ristampa; vuoto = unica)'], ['numero', 'Numero'], ['titolo', 'Titolo dell’albo'], ['autore', 'Autore'], ['editore', 'Editore'], ['anno', 'Anno'], ['ordine', 'Ordine di lettura (es. 12.5 = fra il 12 e il 13)']];
             var inputs = {}, form = h('div', { class: 'form' });
+            // la serie: si sceglie fra quelle del catalogo (menu che si filtra scrivendo) o se ne scrive una nuova
+            var serieList = 'serie-catalogo-' + d.id, serieDl = h('datalist', { id: serieList });
+            api('GET', 'letture/serie?categoria=' + encodeURIComponent(d.categoria || '')).then(function (r) {
+                (r.serie || []).forEach(function (x) { serieDl.appendChild(h('option', { value: x.serie }, x.albi + (x.albi === 1 ? ' albo' : ' albi'))); });
+            }, function () {});
+            form.appendChild(serieDl);
             fields.forEach(function (f) {
-                var el = h('input', { type: 'text' }); el.value = d[f[0]] == null ? '' : d[f[0]];
+                var el = h('input', f[0] === 'serie' ? { type: 'text', list: serieList, placeholder: 'scegli una serie del catalogo o scrivine una nuova', autocomplete: 'off' } : { type: 'text' }); el.value = d[f[0]] == null ? '' : d[f[0]];
                 inputs[f[0]] = el;
                 form.appendChild(h('label', { class: 'k' }, f[1])); form.appendChild(el);
             });
@@ -2879,7 +2897,9 @@
                 h('div', { class: 'sheet-stats' }, facts.map(function (x) { return h('span', { class: 'pill' }, x); })),
                 d.provenienza ? h('div', { class: 'small muted mt-1' }, [icon('inbox'), ' Arrivato da ' + d.provenienza.fonte_nome + (d.provenienza.quando ? ' il ' + d.provenienza.quando : ''),
                     d.provenienza.protocollo === 'http' && !d.provenienza.top ? ' · versione scarsa: Pinakes cerca di meglio nelle altre fonti' : '']) : null,
-                shelfEditor('lettura', d.id, d.categoria, after, d.tipo === 'libro' ? (d.titolo || d.file) : (d.serie || d.titolo)),
+                (d.tipo !== 'libro' && d.serie)                   // i fumetti stanno sugli scaffali per serie, non numero per numero
+                    ? shelfEditor('serie_letture', d.categoria + '/' + d.serie, d.categoria, after, d.serie, 'Scaffali della serie:')
+                    : shelfEditor('lettura', d.id, d.categoria, after, d.tipo === 'libro' ? (d.titolo || d.file) : (d.serie || d.titolo)),
                 d.trama ? h('p', { class: 'small mt-2' }, d.trama) : null,
                 h('div', { class: 'hrow mt-3' }, [h('button', { class: 'btn btn-primary', onclick: function () { openReader(Object.assign(it, d), function () { reopen(it); }); } },
                     [icon('book-2'), d.pagina && !d.letto ? 'Continua (' + (d.formato === 'epub' ? 'capitolo ' : 'pagina ') + (d.pagina + 1) + ')' : 'Leggi']),

@@ -13,6 +13,10 @@ Cosa sta su uno scaffale (tipo, ref):
 - «serie», «film»: l'id del titolo;
 - «lettura»: l'id di un albo o di un libro;
 - «serie_letture»: una serie di fumetti intera, «<catalogo>/<nome della serie>» (vale per tutti i suoi albi).
+
+I fumetti vanno sugli scaffali per SERIE, non per albo (se no gli scaffali si riempiono di numeri singoli): un albo con
+una serie assegnato a uno scaffale ci mette la sua serie (`assegna`), e quelli assegnati prima passano alla serie
+(`_albi_alle_serie`, a ogni `ensure`). Gli albi senza serie e i libri restano uno per uno.
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ CREATE TABLE IF NOT EXISTS scaffali_titoli (
 """)
     _migrate(db)
     _drop_catalog(db)
+    _albi_alle_serie(db)
 
 
 def _drop_catalog(db) -> None:
@@ -144,6 +149,44 @@ def elimina(db, sid: int) -> dict:
     return {"eliminato": sid}
 
 
+def serie_di_albo(db, ref) -> str | None:
+    """«<catalogo>/<serie>» se ref è l'id di un albo a fumetti con una serie, se no None."""
+    try:
+        r = db.conn.execute("SELECT tipo, categoria, serie FROM letture WHERE id = ?", (int(ref),)).fetchone()
+    except (ValueError, TypeError, Exception):  # noqa: BLE001 - niente tabella letture o ref non numerico
+        return None
+    return f"{r['categoria']}/{r['serie']}" if r and r["tipo"] == "fumetto" and r["serie"] else None
+
+
+def _albi_alle_serie(db) -> None:
+    """Gli albi a fumetti messi su uno scaffale uno per uno passano alla loro serie."""
+    try:
+        rows = db.conn.execute("SELECT t.scaffale, t.ref, l.categoria, l.serie FROM scaffali_titoli t JOIN letture l "
+                               "ON t.tipo = 'lettura' AND l.id = CAST(t.ref AS INTEGER) "
+                               "WHERE l.tipo = 'fumetto' AND COALESCE(l.serie, '') != ''").fetchall()
+    except Exception:  # noqa: BLE001 - database senza letture
+        return
+    if not rows:
+        return
+    with db.conn:
+        for r in rows:
+            db.conn.execute("INSERT OR IGNORE INTO scaffali_titoli(scaffale, tipo, ref) VALUES(?, 'serie_letture', ?)",
+                            (r["scaffale"], f"{r['categoria']}/{r['serie']}"))
+            db.conn.execute("DELETE FROM scaffali_titoli WHERE scaffale = ? AND tipo = 'lettura' AND ref = ?", (r["scaffale"], r["ref"]))
+
+
+def rinomina_serie_letture(db, categoria: str, vecchie: list[str], nuova: str) -> None:
+    """Una serie di fumetti rinominata o unita: i suoi scaffali seguono il nome nuovo."""
+    ensure(db)
+    dest = f"{categoria}/{nuova}"
+    with db.conn:
+        for v in vecchie:
+            src = f"{categoria}/{v}"
+            db.conn.execute("INSERT OR IGNORE INTO scaffali_titoli(scaffale, tipo, ref) "
+                            "SELECT scaffale, 'serie_letture', ? FROM scaffali_titoli WHERE tipo = 'serie_letture' AND ref = ?", (dest, src))
+            db.conn.execute("DELETE FROM scaffali_titoli WHERE tipo = 'serie_letture' AND ref = ?", (src,))
+
+
 def assegna(db, sid: int, tipo: str, ref, on: bool = True) -> dict:
     ensure(db)
     if tipo not in TIPI:
@@ -151,6 +194,8 @@ def assegna(db, sid: int, tipo: str, ref, on: bool = True) -> dict:
     ref = str(ref or "").strip()
     if not ref:
         raise ScaffaleError("manca il titolo")
+    if tipo == "lettura" and (s := serie_di_albo(db, ref)):     # un albo a fumetti: sullo scaffale va la sua serie
+        tipo, ref = "serie_letture", s
     if not db.conn.execute("SELECT 1 FROM scaffali WHERE id = ?", (sid,)).fetchone():
         raise ScaffaleError("scaffale sconosciuto")
     if on:
