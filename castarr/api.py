@@ -3634,6 +3634,7 @@ class App(PanelMixin):
         today = datetime.now(timezone.utc).date().isoformat()
         week = datetime.now(timezone.utc) - timedelta(days=self.HOME_SETTIMANA)
         fresh_all: list = []
+        from castarr import letture_diario
         with self.db() as db:
             for c in cats:
                 nome, tipo = c["nome"], letture.KINDS[c["tipo"]]
@@ -3652,7 +3653,7 @@ class App(PanelMixin):
                 out["cataloghi"].append({
                     "nome": nome, "tipo": tipo, "totale": len(items), "serie": len(series),
                     "letti": sum(1 for it in items if it["letto"]),
-                    "in_lettura": sum(1 for it in items if not it["letto"] and it["pagina"] > 0),
+                    "in_lettura": sum(1 for r in rows if letture_diario.started(r)),
                     "nuovi_settimana": sum(1 for i in fresh if (_parse_iso(by_id[i]["aggiunto"]) or week) > week)})
                 if tipo != "fumetto":
                     continue
