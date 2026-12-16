@@ -1416,7 +1416,9 @@
     function seriesCheck(cat, serie, after) {
         var box = h('div');
         modal('Controlla la serie: ' + serie, box, false, false, true);
-        var scope = 'letture/controllo?categoria=' + encodeURIComponent(cat) + '&serie=' + encodeURIComponent(serie);
+        // dopo una rinomina o un'unione la serie cambia nome: la finestra resta aperta e ricarica il controllo col nome nuovo
+        function scopeUrl() { return 'letture/controllo?categoria=' + encodeURIComponent(cat) + '&serie=' + encodeURIComponent(serie); }
+        function merged(dest) { if (dest) { serie = dest; } if (after) { after(dest); } load(); }
         function busy(t) { box.innerHTML = ''; box.appendChild(h('p', {}, t)); box.appendChild(h('div', { class: 'progress progress-sm' }, h('div', { class: 'progress-bar progress-bar-indeterminate' }))); }
         function start() {
             busy('L’agente controlla nome, serie simili, doppioni, dati e mancanti: può volerci qualche minuto. Puoi chiudere: il risultato resta qui.');
@@ -1427,7 +1429,7 @@
             waitJob(id, function () { if (document.body.contains(box)) { load(); } });
         }
         function load() {
-            api('GET', scope).then(function (r) {
+            api('GET', scopeUrl()).then(function (r) {
                 if (r.lavoro) { wait(r.lavoro); return; }
                 if (!r.quando) { start(); return; }
                 draw(r);
@@ -1436,6 +1438,7 @@
         function sect(title, ico, kids) { return h('div', { class: 'py-2', style: 'border-top:1px solid var(--tblr-border-color)' }, [h('div', { class: 'fw-bold mb-1' }, [icon(ico), ' ', title])].concat(kids)); }
         function draw(last) {
             box.innerHTML = '';
+            var t = document.querySelector('#modalBox h3'); if (t && t.firstChild && t.firstChild.nodeType === 3) { t.firstChild.nodeValue = 'Controlla la serie: ' + serie; }
             box.appendChild(h('div', { class: 'hrow small muted mb-2' }, ['Controllo del ' + day(last.quando) + ' ' + new Date(last.quando).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
                 h('button', { class: 'btn btn-sm', onclick: start }, [icon('refresh'), 'Rifai il controllo'])]));
             if (!last.risultato) { box.appendChild(h('div', { class: 'alert alert-warning' }, 'L’agente non ce l’ha fatta: ' + (last.errore || 'nessuna risposta'))); return; }
@@ -1446,7 +1449,7 @@
             var nm = r.nome || {};
             box.appendChild(sect('Nome', 'signature', nm.cambia ? [h('div', { class: 'small' }, ['Il nome giusto è ', h('strong', {}, '«' + nm.giusto + '»'), nm.perche ? ': ' + nm.perche : '']),
                 (function () { var out = h('div', { class: 'mt-1' }); return h('div', {}, [h('button', { class: 'btn btn-sm', onclick: function () {
-                    seriesPreview('letture/serie/unisci', { categoria: cat, da: [serie], in: nm.giusto }, out, function (dest) { if (after) { after(dest); } });
+                    seriesPreview('letture/serie/unisci', { categoria: cat, da: [serie], in: nm.giusto }, out, merged, true);
                 } }, [icon('edit'), 'Rinomina in «' + nm.giusto + '»']), out]); })()]
                 : [h('div', { class: 'small' }, ['Il nome è giusto.', nm.perche ? ' ' + nm.perche : ''])]));
             // 2. serie sorelle: la stessa serie scritta in altri modi, con i numeri sparsi in più cartelle
@@ -1456,7 +1459,7 @@
                 return h('div', { class: 'small py-1' }, [h('strong', {}, s.serie), ' (' + s.albi + (s.albi === 1 ? ' albo' : ' albi') + (s.numeri.length ? ': ' + s.numeri.join(', ') : '') + ')',
                     s.perche ? h('div', { class: 'muted' }, s.perche) : null,
                     s.gia_presenti.length ? h('div', { class: 'text-warning' }, 'Già presenti anche qui: ' + s.gia_presenti.join(', ') + ' (dopo l’unione sistemali con «Doppioni»)') : null,
-                    h('button', { class: 'btn btn-sm mt-1', onclick: function () { seriesPreview('letture/serie/unisci', { categoria: cat, da: nm.cambia ? [s.serie, serie] : [s.serie], in: dest }, out, function (d) { if (after) { after(d); } }); } }, [icon('arrows-join'), 'Unisci in «' + dest + '»']), out]);
+                    h('button', { class: 'btn btn-sm mt-1', onclick: function () { seriesPreview('letture/serie/unisci', { categoria: cat, da: nm.cambia ? [s.serie, serie] : [s.serie], in: dest }, out, merged, true); } }, [icon('arrows-join'), 'Unisci in «' + dest + '»']), out]);
             })) : [h('div', { class: 'small' }, 'Nessuna altra serie in cartella è questa scritta in un altro modo.')]));
             // 3. doppioni
             var dd = r.doppioni || [];
@@ -1492,6 +1495,9 @@
                 pluginHooks('serie.mancanti', [{ categoria: cat, serie: dest, numeri: mm, sorelle: ss.map(function (s) { return s.serie; }) }, after]).forEach(function (el) { mk.push(el); });
             }
             box.appendChild(sect('Mancanti', 'list-search', mk));
+            // 6. i file: rinomine e unioni cambiano solo i dati; cartelle e nomi dei file li sistema «Sistema i file» (con anteprima)
+            box.appendChild(sect('File su disco', 'folders', [h('div', { class: 'small' }, 'Rinominare e unire cambiano i dati in Pinakes, non i file. Quando hai finito, sposta e rinomina i file della serie nelle cartelle giuste (prima vedi l’anteprima; questo controllo resta salvato e lo riapri dopo).'),
+                h('button', { class: 'btn btn-sm mt-1', onclick: function () { organizeFiles(cat, serie, function () { if (after) { after(); } }); } }, [icon('folders'), 'Sistema i file di «' + serie + '»'])]));
         }
         load();
     }
@@ -2097,7 +2103,8 @@
     }
 
     // Serie (issue #6): rinominare, unire, spostare albi in blocco, sempre con anteprima
-    function seriesPreview(path, body, out, onDone) {
+    // keep: la finestra resta aperta dopo «Applica» (es. dentro «Controlla la serie», con altre proposte da fare)
+    function seriesPreview(path, body, out, onDone, keep) {
         out.innerHTML = '';
         out.appendChild(h('span', { class: 'small muted' }, 'Calcolo…'));
         api('POST', path, Object.assign({}, body, { applica: false })).then(function (p) {
@@ -2111,7 +2118,7 @@
             }
             out.appendChild(h('button', { class: 'btn btn-primary mt-2', onclick: function (e) {
                 e.currentTarget.disabled = true;
-                api('POST', path, Object.assign({}, body, { applica: true })).then(function () { toast('Fatto: ' + p.cambi.length + ' albi in «' + p.serie + '»'); closeModal(); onDone(p.serie); }, fail);
+                api('POST', path, Object.assign({}, body, { applica: true })).then(function () { toast('Fatto: ' + p.cambi.length + ' albi in «' + p.serie + '»'); if (!keep) { closeModal(); } onDone(p.serie); }, fail);
             } }, [icon('check'), 'Applica']));
         }, function (e) { out.innerHTML = ''; out.appendChild(h('div', { class: 'alert alert-warning small' }, e.message)); });
     }
