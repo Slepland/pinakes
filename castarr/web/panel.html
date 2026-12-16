@@ -1352,7 +1352,7 @@
                         h('tbody', {}, rows)])));
                 }
                 if (tagProps.length) {
-                    box.appendChild(h('div', { class: 'small fw-bold mt-2 mb-1' }, [icon('books'), ' Scaffali']));
+                    box.appendChild(h('div', { class: 'small fw-bold mt-2 mb-1' }, [icon('books'), d.tipo !== 'libro' ? ' Scaffali della serie' : ' Scaffali']));
                     box.appendChild(h('div', { class: 'hrow' }, tagProps.map(function (t) {
                         var cb = h('input', { type: 'checkbox', class: 'form-check-input' }); cb.checked = true; tagChecks.push([cb, t]);
                         return h('label', { class: 'hrow small', style: 'margin:0' }, [cb, h('span', { class: 'tag-chip' }, t.nome), t.id ? null : h('span', { class: 'pill info' }, 'nuovo')]);
@@ -2491,13 +2491,13 @@
     }
 
     // Scaffali (issue #60, rivisto): raccolte trasversali di quello che hai già, di qualunque catalogo; voce di menù loro
-    function shelfEditor(tipo, ref, catalogo, after, titolo) {
+    function shelfEditor(tipo, ref, catalogo, after, titolo, etichetta) {
         var box = h('div', { class: 'tag-edit' });
         function load() {
             api('GET', 'scaffali?tipo=' + tipo + '&ref=' + encodeURIComponent(ref)).then(function (r) {
                 box.innerHTML = '';
                 var mine = r.scelti || [];
-                box.appendChild(h('span', { class: 'small muted' }, [icon('books'), ' Scaffali:']));
+                box.appendChild(h('span', { class: 'small muted' }, [icon('books'), ' ' + (etichetta || 'Scaffali:')]));
                 r.scaffali.filter(function (e) { return mine.indexOf(e.id) >= 0; }).forEach(function (e) {
                     box.appendChild(h('span', { class: 'tag-chip' }, [kidMode() ? e.nome : h('a', { href: '#scaffale:' + e.id, title: 'Apri lo scaffale: tutto quello che c’è dentro', style: 'color:inherit;text-decoration:none',
                         onclick: function (ev) { ev.preventDefault(); closeModal(); go('scaffale:' + e.id); } }, e.nome),
@@ -2897,7 +2897,9 @@
                 h('div', { class: 'sheet-stats' }, facts.map(function (x) { return h('span', { class: 'pill' }, x); })),
                 d.provenienza ? h('div', { class: 'small muted mt-1' }, [icon('inbox'), ' Arrivato da ' + d.provenienza.fonte_nome + (d.provenienza.quando ? ' il ' + d.provenienza.quando : ''),
                     d.provenienza.protocollo === 'http' && !d.provenienza.top ? ' · versione scarsa: Pinakes cerca di meglio nelle altre fonti' : '']) : null,
-                shelfEditor('lettura', d.id, d.categoria, after, d.tipo === 'libro' ? (d.titolo || d.file) : (d.serie || d.titolo)),
+                (d.tipo !== 'libro' && d.serie)                   // i fumetti stanno sugli scaffali per serie, non numero per numero
+                    ? shelfEditor('serie_letture', d.categoria + '/' + d.serie, d.categoria, after, d.serie, 'Scaffali della serie:')
+                    : shelfEditor('lettura', d.id, d.categoria, after, d.tipo === 'libro' ? (d.titolo || d.file) : (d.serie || d.titolo)),
                 d.trama ? h('p', { class: 'small mt-2' }, d.trama) : null,
                 h('div', { class: 'hrow mt-3' }, [h('button', { class: 'btn btn-primary', onclick: function () { openReader(Object.assign(it, d), function () { reopen(it); }); } },
                     [icon('book-2'), d.pagina && !d.letto ? 'Continua (' + (d.formato === 'epub' ? 'capitolo ' : 'pagina ') + (d.pagina + 1) + ')' : 'Leggi']),

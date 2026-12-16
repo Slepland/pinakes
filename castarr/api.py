@@ -2749,6 +2749,8 @@ class App(PanelMixin):
                     with self.db() as db2:                     # gli scaffali che già usi: l'agente parte da quelli
                         shelves = scaffali.elenco(db2)
                         mine = scaffali.ids_di(db2, "lettura", row["id"])
+                        if (s := scaffali.serie_di_albo(db2, row["id"])):   # un fumetto: conta la sua serie
+                            mine = scaffali.ids_di(db2, "serie_letture", s)
                     req["scaffali_esistenti"] = [e["nome"] for e in shelves]
                     with self.db() as db2:                     # le serie del catalogo: «Color Fest», «Speciale»... sono testate a sé
                         esistenti = [r["serie"] for r in db2.conn.execute(
