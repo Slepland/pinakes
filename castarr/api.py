@@ -2451,23 +2451,6 @@ class App(PanelMixin):
                     raise ApiError(404, "lettura sconosciuta") from e
                 except ValueError as e:
                     raise ApiError(400, str(e)) from e
-        if rest == ["edizioni"]:                           # le edizioni di una serie: originale, numerazione, nome
-            from castarr import letture_edizioni
-            data = _json(body) if method == "POST" else {}
-            cat, serie = q.get("categoria") or data.get("categoria") or "", q.get("serie") or data.get("serie") or ""
-            with self.db() as db:
-                if method == "GET":
-                    return 200, letture_edizioni.of(db, cat, serie)
-                try:
-                    num, pos = data.get("numerazione"), data.get("posizione")
-                    return 200, letture_edizioni.update(
-                        db, cat, serie, str(data.get("nome") or ""), originale=bool(data.get("originale")) or None,
-                        numerazione=None if num is None else str(num), posizione=None if pos is None else int(pos),
-                        nuovo_nome=None if data.get("nuovo_nome") is None else str(data.get("nuovo_nome")))
-                except KeyError as e:
-                    raise ApiError(404, "edizione sconosciuta") from e
-                except ValueError as e:
-                    raise ApiError(400, str(e)) from e
         if method == "GET" and rest == ["vicini"]:          # pagina di un albo: precedente, successivo, primo da leggere
             from castarr import letture_continua
             with self.db() as db:
@@ -2515,6 +2498,23 @@ class App(PanelMixin):
                         info = letture_diario.series_info(db, cat).get(serie) or {}
                     return 200, info
             raise ApiError(404, "percorso sconosciuto")
+        if rest == ["edizioni"]:                           # le edizioni di una serie: originale, numerazione, nome
+            from castarr import letture_edizioni
+            data = _json(body) if method == "POST" else {}
+            cat, serie = q.get("categoria") or data.get("categoria") or "", q.get("serie") or data.get("serie") or ""
+            with self.db() as db:
+                if method == "GET":
+                    return 200, letture_edizioni.of(db, cat, serie)
+                try:
+                    num, pos = data.get("numerazione"), data.get("posizione")
+                    return 200, letture_edizioni.update(
+                        db, cat, serie, str(data.get("nome") or ""), originale=bool(data.get("originale")) or None,
+                        numerazione=None if num is None else str(num), posizione=None if pos is None else int(pos),
+                        nuovo_nome=None if data.get("nuovo_nome") is None else str(data.get("nuovo_nome")))
+                except KeyError as e:
+                    raise ApiError(404, "edizione sconosciuta") from e
+                except ValueError as e:
+                    raise ApiError(400, str(e)) from e
         if rest and rest[0] == "serie":                    # issue #6: rinominare, unire, spostare albi
             from castarr import letture_serie
             data = _json(body) if method == "POST" else {}
