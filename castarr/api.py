@@ -2599,9 +2599,13 @@ class App(PanelMixin):
                 try:
                     res = agente_mod.fumetti(self.settings, "verifica", req)
                 except Exception as e:  # noqa: BLE001
+                    msg = str(e)
+                    if "richiesta non valida" in msg:    # un servizio agente di prima non conosce «verifica»
+                        msg = ("il servizio agente è di una versione precedente e non sa ancora fare «Controlla la serie»: "
+                               "aggiornalo (l'immagine di Pinakes costruita con l'agente, o il container castarr-agent se è a parte)")
                     with self.db() as db:
-                        letture_controllo.salva(db, nome, serie, None, str(e))
-                    raise
+                        letture_controllo.salva(db, nome, serie, None, msg)
+                    raise RuntimeError(msg) from e
                 out = letture_controllo.esito(req, res)
                 with self.db() as db:
                     letture_controllo.salva(db, nome, serie, out)
