@@ -18,7 +18,9 @@ deciso da Pinakes: quelli speciali li crea chi li vuole).
 from __future__ import annotations
 
 import json
+import os
 import shutil
+from functools import lru_cache
 from pathlib import Path
 
 from castarr.config import Settings
@@ -64,9 +66,15 @@ def _by_words(cats: list[dict], row) -> dict | None:
     return None
 
 
+@lru_cache(maxsize=8192)
+def _norm(path: str) -> str:
+    return str(Path(path))
+
+
 def _under(path: str, folder: str) -> bool:
-    p, f = Path(path), Path(folder)
-    return p == f or f in p.parents
+    """path è folder o sta dentro folder (come Path, ma con le stringhe: la libreria lo chiede per ogni titolo)."""
+    p, f = _norm(str(path)), _norm(str(folder))
+    return p == f or p.startswith(f.rstrip(os.sep) + os.sep)
 
 
 def _genres(row) -> list[str]:
