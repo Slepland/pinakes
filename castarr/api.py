@@ -4459,6 +4459,33 @@ class Stream:
         self.headers, self.write = headers, write
 
 
+_GZ_TYPES = ("text/", "application/json", "image/svg+xml", "application/javascript")
+_GZ_CACHE: dict[str, bytes] = {}
+
+
+def _compressible(ctype: str, data: bytes) -> bool:
+    """Testo e JSON sopra 1 KB si mandano compressi (la libreria in JSON passa da 2 MB a qualche decina di KB)."""
+    return len(data) > 1024 and ctype.startswith(_GZ_TYPES)
+
+
+def _etag(data: bytes) -> str:
+    import hashlib
+    return '"' + hashlib.sha1(data).hexdigest()[:16] + '"'
+
+
+def _gzip(data: bytes, key: str | None = None) -> bytes:
+    """gzip veloce (livello 5); i file fissi (pagina, stili: key = il loro ETag) si comprimono una volta sola."""
+    import gzip
+    if key is None:
+        return gzip.compress(data, compresslevel=5, mtime=0)
+    hit = _GZ_CACHE.get(key)
+    if hit is None:
+        if len(_GZ_CACHE) > 32:
+            _GZ_CACHE.clear()
+        hit = _GZ_CACHE[key] = gzip.compress(data, compresslevel=9, mtime=0)
+    return hit
+
+
 def make_handler(app: App):
     class Handler(BaseHTTPRequestHandler):
         server_version = f"castarr/{__version__}"
@@ -4480,9 +4507,31 @@ def make_handler(app: App):
             else:
                 data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 ctype = "application/json; charset=utf-8"
+            etag = None
+            if isinstance(payload, Raw) and status == 200 and ctype.startswith(("text/html", "text/css", "text/javascript")):
+                # pagina e stili: il browser li tiene e chiede solo «è cambiato?» (prima riscaricava 870 KB ogni volta)
+                etag = _etag(data)
+                if etag.strip('"') in (self.headers.get("If-None-Match") or ""):     # anche nella forma -gz
+                    self.send_response(304)
+                    self.send_header("ETag", self.headers.get("If-None-Match"))
+                    self.send_header("Vary", "Accept-Encoding")
+                    self.send_header("Cache-Control", "no-cache" if ctype.startswith("text/html") else
+                                     f"public, max-age={payload.max_age}")
+                    self.end_headers()
+                    return
+            comp = _compressible(ctype, data)
+            gz = comp and "gzip" in (self.headers.get("Accept-Encoding") or "")
+            if gz:
+                data = _gzip(data, key=etag)
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
+            if gz:
+                self.send_header("Content-Encoding", "gzip")
+            if comp:
+                self.send_header("Vary", "Accept-Encoding")
+            if etag:            # la versione compressa ha un ETag suo (sono byte diversi)
+                self.send_header("ETag", etag[:-1] + '-gz"' if gz else etag)
             if isinstance(payload, Raw) and getattr(payload, "filename", None):
                 from urllib.parse import quote
                 self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(payload.filename)}")
