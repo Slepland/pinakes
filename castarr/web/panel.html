@@ -4752,6 +4752,27 @@
                 !kidMode() && perm('aggiungi') ? listsButton(tipo, id) : null, sourceLinks(tipo, { url: d.trakt, imdb: d.imdb, tmdb: d.tmdb, tvdb: d.tvdb })]),
             whereToWatch(tipo, d.tmdb, title), relatedReadings(tipo, id)]);
     }
+    // Le lingue dei file su disco (audio e sottotitoli), lette con calma: la pagina non le aspetta.
+    // In una serie, accanto alla lingua che non c'è in tutti gli episodi, in quanti c'è.
+    function fileLanguages(tipo, id, onDisk) {
+        var box = h('div', { class: 'facts' });
+        if (!onDisk) { return box; }
+        box.appendChild(h('span', { class: 'muted' }, [icon('language'), ' Leggo le lingue dei file…']));
+        api('GET', 'titolo/lingue?tipo=' + tipo + '&id=' + id).then(function (d) {
+            box.innerHTML = '';
+            if (!d.letti) { return; }
+            function list(xs) {
+                return xs.map(function (x) {
+                    var n = x.codice === 'und' ? 'non indicata' : x.nome;
+                    return n + (tipo === 'serie' && !x.tutti ? ' (' + x.file + ' su ' + d.letti + ')' : '');
+                }).join(', ');
+            }
+            box.appendChild(h('span', { title: tipo === 'serie' ? 'Dagli episodi su disco: ' + d.letti + (d.letti === 1 ? ' file letto' : ' file letti') : 'Dal file su disco' }, [icon('language'), ' ',
+                h('b', {}, 'Audio'), ' ', d.audio.length ? list(d.audio) : 'nessuno', ' · ',
+                h('b', {}, 'Sottotitoli'), ' ', d.sottotitoli.length ? list(d.sottotitoli) : 'nessuno']));
+        }, function () { box.innerHTML = ''; });
+        return box;
+    }
     function filmPage(id) {
         var myTab = current;
         Promise.all([api('GET', 'titolo?tipo=film&id=' + id), api('GET', 'scheda?tipo=film&trakt_id=' + id).then(null, function () { return {}; })]).then(function (r) {
@@ -4761,11 +4782,12 @@
             main.innerHTML = '';
             function reload() { filmPage(id); }
             var facts = [d.anno, sk.durata ? sk.durata + ' min' : null, (sk.generi || []).slice(0, 3).join(', '), sk.voto ? '★ ' + sk.voto : null,
-                d.quanti_file ? 'su disco' + (d.lingua ? ' · audio ' + d.lingua : '') : 'non ancora su disco', d.visto ? '✓ visto' : null].filter(Boolean).join(' · ');
+                d.quanti_file ? 'su disco' : 'non ancora su disco', d.visto ? '✓ visto' : null].filter(Boolean).join(' · ');
             var follow = sw(d.monitorato, function (on) { api('POST', 'monitora', { tipo: 'film', id: id, monitorato: on }).then(function () { toast(on ? txt('segui.film', 'Lo seguo: ti avviso quando arriva') : 'Non lo seguo più'); }, fail); });
             follow.title = followTip();
             main.appendChild(pageHero({ poster: d.poster, bg: sk.fanart || d.poster, title: title, sub: d.titolo_locale && d.titolo_locale !== d.titolo ? d.titolo : null,
                 facts: facts, plot: sk.trama, extra: [sk.slogan ? h('div', { class: 'facts', style: 'font-style:italic' }, sk.slogan) : null,
+                    fileLanguages('film', id, d.quanti_file),
                     d.prossima ? h('div', { class: 'facts' }, [icon('calendar-event'), ' ', shortNext(d.prossima)]) : null,
                     shelfEditor('film', id, d.categoria_info && d.categoria_info.nome, null, d.titolo_locale || d.titolo)],
                 actions: [d.quanti_file && perm('guarda') ? h('button', { class: 'btn btn-primary', onclick: function () { playVideo('film', id, reload); } }, [icon('player-play'), 'Guarda']) : null,
@@ -4809,7 +4831,8 @@
                 null]);
             main.appendChild(pageHero({ poster: d.poster, bg: sk.fanart || d.poster, title: title,
                 sub: d.titolo_locale && d.titolo_locale !== d.titolo ? d.titolo : null, facts: facts, plot: sk.trama,
-                extra: [d.prossima ? h('div', { class: 'facts' }, [icon('calendar-event'), ' ', shortNext(d.prossima)]) : null,
+                extra: [fileLanguages('serie', id, d.quanti_file),
+                    d.prossima ? h('div', { class: 'facts' }, [icon('calendar-event'), ' ', shortNext(d.prossima)]) : null,
                     shelfEditor('serie', id, d.categoria_info && d.categoria_info.nome, null, d.titolo_locale || d.titolo)], actions: actions.childNodes.length ? Array.prototype.slice.call(actions.childNodes) : [] }));
             var seasonNode = h('div'), tabsBox = h('div', {}, h('p', { class: 'muted' }, 'Carico…'));
             main.appendChild(tabsBox);
