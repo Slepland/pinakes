@@ -167,6 +167,13 @@ CREATE TABLE IF NOT EXISTS meta_cache (
     saved REAL NOT NULL,
     value TEXT NOT NULL
 );
+-- lingue di audio e sottotitoli dei file su disco (castarr/lingue_file.py); firma = "byte:mtime"
+CREATE TABLE IF NOT EXISTS file_lingue (
+    path        TEXT PRIMARY KEY,
+    firma       TEXT NOT NULL,
+    audio       TEXT NOT NULL,
+    sottotitoli TEXT NOT NULL
+);
 """
 
 

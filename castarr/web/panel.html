@@ -631,6 +631,7 @@
     .sp-ep .still .bar i { display: block; height: 100%; background: var(--tblr-primary); }
     .sp-ep h4 { margin: 0; font-size: 1.05rem; }
     .sp-ep .meta { font-size: .82rem; opacity: .75; margin: .15rem 0 .4rem; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+    .sp-ep .meta span:empty { display: none; }
     .sp-ep .plot { font-size: .92rem; line-height: 1.4; margin: 0 0 .5rem; }
     .sp-ep .plot.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
     .sp-ep .acts { display: flex; flex-wrap: wrap; gap: .4rem; }
@@ -4752,6 +4753,35 @@
                 !kidMode() && perm('aggiungi') ? listsButton(tipo, id) : null, sourceLinks(tipo, { url: d.trakt, imdb: d.imdb, tmdb: d.tmdb, tvdb: d.tvdb })]),
             whereToWatch(tipo, d.tmdb, title), relatedReadings(tipo, id)]);
     }
+    // Lingue dei file su disco (audio e sottotitoli). La prima volta Pinakes legge i file a pezzi
+    // (una serie lunga richiede qualche giro); poi le ricorda finché il file non cambia.
+    function langCode(c) { return c === 'und' ? '?' : c.toUpperCase(); }
+    function fileLanguages(tipo, id, box, onEpisodes) {
+        var myTab = current;
+        box.style.display = 'none';
+        function names(list, tot) {
+            return list.map(function (l) { return l.nome + (tipo === 'serie' && !l.tutti && tot > 1 ? ' (' + l.file + ' di ' + tot + ')' : ''); }).join(', ');
+        }
+        function step() {
+            api('GET', 'lingue?tipo=' + tipo + '&id=' + id).then(function (r) {
+                if (current !== myTab || !box.isConnected) { return; }
+                box.innerHTML = '';
+                if (!r.file || (!r.letti && !r.mancano)) { return; }
+                box.style.display = '';
+                if (r.letti) {
+                    box.appendChild(h('span', { title: 'Le lingue dell’audio nei file su disco' }, [icon('volume'), ' Audio: ', r.audio.length ? names(r.audio, r.letti) : 'nessuna traccia']));
+                    box.appendChild(document.createTextNode(' · '));
+                    box.appendChild(h('span', { title: 'Sottotitoli dentro i file o accanto (.srt, .ass…)' }, [icon('message-2'), ' Sottotitoli: ', r.sottotitoli.length ? names(r.sottotitoli, r.letti) : 'nessuno']));
+                }
+                if (r.mancano) {
+                    box.appendChild(h('span', { class: 'muted' }, (r.letti ? ' · ' : '') + 'leggo le lingue dei file… ' + r.letti + ' di ' + (r.letti + r.mancano)));
+                    setTimeout(step, 200);
+                }
+                if (onEpisodes) { onEpisodes(r.episodi || {}); }
+            }, function () { box.style.display = 'none'; });
+        }
+        step();
+    }
     function filmPage(id) {
         var myTab = current;
         Promise.all([api('GET', 'titolo?tipo=film&id=' + id), api('GET', 'scheda?tipo=film&trakt_id=' + id).then(null, function () { return {}; })]).then(function (r) {
@@ -4761,11 +4791,13 @@
             main.innerHTML = '';
             function reload() { filmPage(id); }
             var facts = [d.anno, sk.durata ? sk.durata + ' min' : null, (sk.generi || []).slice(0, 3).join(', '), sk.voto ? '★ ' + sk.voto : null,
-                d.quanti_file ? 'su disco' + (d.lingua ? ' · audio ' + d.lingua : '') : 'non ancora su disco', d.visto ? '✓ visto' : null].filter(Boolean).join(' · ');
+                d.quanti_file ? 'su disco' : 'non ancora su disco', d.visto ? '✓ visto' : null].filter(Boolean).join(' · ');
             var follow = sw(d.monitorato, function (on) { api('POST', 'monitora', { tipo: 'film', id: id, monitorato: on }).then(function () { toast(on ? txt('segui.film', 'Lo seguo: ti avviso quando arriva') : 'Non lo seguo più'); }, fail); });
             follow.title = followTip();
+            var langBox = h('div', { class: 'facts' });
+            if (d.quanti_file) { fileLanguages('film', id, langBox); }
             main.appendChild(pageHero({ poster: d.poster, bg: sk.fanart || d.poster, title: title, sub: d.titolo_locale && d.titolo_locale !== d.titolo ? d.titolo : null,
-                facts: facts, plot: sk.trama, extra: [sk.slogan ? h('div', { class: 'facts', style: 'font-style:italic' }, sk.slogan) : null,
+                facts: facts, plot: sk.trama, extra: [sk.slogan ? h('div', { class: 'facts', style: 'font-style:italic' }, sk.slogan) : null, langBox,
                     d.prossima ? h('div', { class: 'facts' }, [icon('calendar-event'), ' ', shortNext(d.prossima)]) : null,
                     shelfEditor('film', id, d.categoria_info && d.categoria_info.nome, null, d.titolo_locale || d.titolo)],
                 actions: [d.quanti_file && perm('guarda') ? h('button', { class: 'btn btn-primary', onclick: function () { playVideo('film', id, reload); } }, [icon('player-play'), 'Guarda']) : null,
@@ -4807,9 +4839,23 @@
                     [icon('player-play'), (next.posizione ? 'Continua ' : 'Guarda ') + code(next)]) : null,
                 perm('aggiungi') && !kidMode() ? followLabel('Seguita', follow) : null,
                 null]);
+            // lingue: in cima quelle di tutta la serie, su ogni episodio le sue
+            var langBox = h('div', { class: 'facts' }), epLangs = {}, epLangEls = {};
+            function epLangText(e) {
+                var x = epLangs[e.id];
+                if (!x) { return e.lingua ? 'audio ' + e.lingua : ''; }
+                return [x.audio.length ? 'audio ' + x.audio.map(langCode).join(' ') : null,
+                    x.sottotitoli.length ? 'sott. ' + x.sottotitoli.map(langCode).join(' ') : null].filter(Boolean).join(' · ');
+            }
+            if (d.episodi && d.episodi.su_disco) {
+                fileLanguages('serie', id, langBox, function (m) {
+                    epLangs = m;
+                    eps.forEach(function (e) { var el = epLangEls[e.id]; if (el && el.isConnected) { el.textContent = epLangText(e); } });
+                });
+            }
             main.appendChild(pageHero({ poster: d.poster, bg: sk.fanart || d.poster, title: title,
                 sub: d.titolo_locale && d.titolo_locale !== d.titolo ? d.titolo : null, facts: facts, plot: sk.trama,
-                extra: [d.prossima ? h('div', { class: 'facts' }, [icon('calendar-event'), ' ', shortNext(d.prossima)]) : null,
+                extra: [langBox, d.prossima ? h('div', { class: 'facts' }, [icon('calendar-event'), ' ', shortNext(d.prossima)]) : null,
                     shelfEditor('serie', id, d.categoria_info && d.categoria_info.nome, null, d.titolo_locale || d.titolo)], actions: actions.childNodes.length ? Array.prototype.slice.call(actions.childNodes) : [] }));
             var seasonNode = h('div'), tabsBox = h('div', {}, h('p', { class: 'muted' }, 'Carico…'));
             main.appendChild(tabsBox);
@@ -4882,7 +4928,8 @@
                 plot.onclick = function () { plot.classList.toggle('clamp'); };
                 var metaBox = h('div', { class: 'meta' }, [h('span', { class: 'ep ' + e.stato }, epState(e.stato)),
                     e.uscita ? h('span', {}, (e.stato === 'in_uscita' ? 'esce il ' : '') + day(e.uscita)) : null,
-                    e.lingua ? h('span', {}, 'audio ' + e.lingua) : null, e.visto ? h('span', { class: 'pill ok' }, '✓ visto') : null]);
+                    e.file ? (epLangEls[e.id] = h('span', { title: 'Lingue del file: audio e sottotitoli' }, epLangText(e))) : null,
+                    e.visto ? h('span', { class: 'pill ok' }, '✓ visto') : null]);
                 var extra = h('span');
                 metaBox.appendChild(extra);
                 var watchedBtn = perm('guarda') && !kidMode() && (e.file || e.visto) ? h('button', { class: 'btn btn-sm', onclick: function () {

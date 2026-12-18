@@ -473,6 +473,7 @@ class App(PanelMixin):
                       "collegati": self.collegati,
                       "liste": self.liste,
                       "scheda": self.scheda,
+                      "lingue": self.lingue,
                       "richieste": self.richieste,
                       "catalogo": self.catalogo, "cartelle": self.cartelle,
                       "consigliati": self.consigliati, "simili": self.simili, "saga": self.saga, "continua": self.continua,
@@ -2106,6 +2107,19 @@ class App(PanelMixin):
                 "voto": it.get("rating"), "eta": it.get("certification"),
                 "mio_voto": self._ratings().get(("film" if kind == "movies" else "serie", it["id"])),
                 **dict(zip(("stato", "arrivo"), self._library_state(db, kind, it["id"])))}
+
+    def lingue(self, q) -> dict:
+        """Lingue di audio e sottotitoli dei file di un film o di una serie (lette con ffprobe, poi salvate)."""
+        from castarr import languages, lingue_file
+        tipo = q.get("tipo")
+        if tipo not in ("film", "serie"):
+            raise ApiError(400, "tipo deve essere 'film' o 'serie'")
+        try:
+            rid = int(q.get("id") or "")
+        except ValueError as e:
+            raise ApiError(400, "id mancante") from e
+        with self.db() as db:
+            return lingue_file.del_titolo(db, tipo, rid, mine=languages.normalize(self.settings.lingua_mia))
 
     def scheda(self, q) -> dict:
         """Scheda di un titolo: trama e titolo in italiano, generi, durata, voto,
