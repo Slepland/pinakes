@@ -2446,7 +2446,8 @@ class App(PanelMixin):
             from castarr import letture_continua
             with self.db() as db:
                 if method == "GET":
-                    return 200, letture_continua.items(db, q.get("categoria") or None)
+                    # al massimo 40 tessere: con tanti albi aperti la Home scaricava (e disegnava) megabyte di elenco
+                    return 200, letture_continua.items(db, q.get("categoria") or None)[:40]
                 data = _json(body)
                 try:
                     return 200, letture_continua.act(db, int(data.get("id") or 0), str(data.get("azione") or ""))
@@ -3563,9 +3564,19 @@ class App(PanelMixin):
         nome = q.get("categoria")
         if nome not in cats:
             raise ApiError(404, "catalogo di fumetti o libri sconosciuto")
+        comics = letture.KINDS[cats[nome]["tipo"]] == "fumetto"
+        serie = q.get("serie") if comics else None     # la pagina di una serie chiede solo i suoi albi
         with self.db() as db:
-            rows = db.conn.execute("SELECT * FROM letture WHERE categoria = ? ORDER BY serie COLLATE NOCASE, "
-                                   "ordine, numero, titolo COLLATE NOCASE", (nome,)).fetchall()
+            where, args = "categoria = ?", [nome]
+            if serie == SENZA_SERIE:
+                where += " AND (serie IS NULL OR serie = '')"
+            elif serie:
+                where, args = where + " AND serie = ?", args + [serie]
+            rows = db.conn.execute(f"SELECT * FROM letture WHERE {where} ORDER BY serie COLLATE NOCASE, "
+                                   "ordine, numero, titolo COLLATE NOCASE", args).fetchall()
+            names = [r[0] for r in db.conn.execute(
+                "SELECT DISTINCT serie FROM letture WHERE categoria = ? AND serie IS NOT NULL AND serie != ''",
+                (nome,))] if serie else None
             from castarr import letture_doppioni
             items = []
             for r in rows:
@@ -3619,7 +3630,8 @@ class App(PanelMixin):
                 "elementi": items, "mancanti": missing, "mancanti_edizioni": missing_ed, "uscite": info, "edizioni": editions,
                 "desideri": {w["serie"]: w["numeri"] for w in wish}, "nuove_uscite": fresh,
                 "prossimi": nexts, "in_arrivo": arriving,
-                "scaffali_serie": {k.split("/", 1)[1]: v for k, v in tag_series.items() if k.startswith(nome + "/")}}
+                "scaffali_serie": {k.split("/", 1)[1]: v for k, v in tag_series.items() if k.startswith(nome + "/")},
+                **({"serie": serie, "nomi_serie": names} if serie else {})}
 
     NUOVE_GIORNI = 90
     HOME_NUOVI = 24                                   # quanti arrivati da poco mostra la Home
@@ -4462,6 +4474,8 @@ class Stream:
         self.headers, self.write = headers, write
 
 
+SLOW_MS = 1500                   # una richiesta più lenta di così finisce nei log
+SENZA_SERIE = "Albi senza serie"      # come la chiama il pannello (NOSERIE)
 _GZ_TYPES = ("text/", "application/json", "image/svg+xml", "application/javascript")
 _GZ_CACHE: dict[str, bytes] = {}
 
@@ -4529,6 +4543,8 @@ def make_handler(app: App):
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
+            if getattr(self, "_ms", None) is not None:      # quanto ha lavorato il server (strumenti del browser → Rete)
+                self.send_header("Server-Timing", f"app;dur={self._ms:.0f}")
             if gz:
                 self.send_header("Content-Encoding", "gzip")
             if comp:
@@ -4551,11 +4567,15 @@ def make_handler(app: App):
             body = self.rfile.read(length) if length else b""
             headers = {k.lower(): v for k, v in self.headers.items()}
             headers["x-castarr-remoto"] = self.client_address[0]      # da dove arriva davvero (non dal client)
+            t0 = time.monotonic()
             try:
                 status, payload = app.handle(method, u.path, parse_qs(u.query), headers, body)
             except Exception as e:  # noqa: BLE001
                 traceback.print_exc()
                 status, payload = 500, {"errore": str(e)}
+            self._ms = (time.monotonic() - t0) * 1000
+            if self._ms > SLOW_MS and not isinstance(payload, Stream):     # nei log del container: cosa è lento
+                print(f"Pinakes: richiesta lenta {self._ms / 1000:.1f} s  {method} {u.path}", flush=True)
             self._respond(status, payload)
 
         def do_GET(self):  # noqa: N802

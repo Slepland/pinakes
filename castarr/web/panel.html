@@ -3244,7 +3244,8 @@
     }
     function lettureView(nome, openSerie) {
         var myTab = current;
-        api('GET', 'letture?categoria=' + encodeURIComponent(nome)).then(function (r) {
+        // la pagina di una serie chiede solo i suoi albi (il catalogo intero, con migliaia di albi, pesava megabyte)
+        api('GET', 'letture?categoria=' + encodeURIComponent(nome) + (openSerie ? '&serie=' + encodeURIComponent(openSerie) : '')).then(function (r) {
             if (current !== myTab) { return; }
             main.innerHTML = '';
             var all = r.elementi, comics = r.tipo === 'fumetto', miss = r.mancanti || {}, uscite = r.uscite || {}, wish = r.desideri || {};
@@ -3576,6 +3577,7 @@
                             } }, [icon('search'), 'Cerca']) : null]),
                             h('div', { class: 'tt' }, 'n. ' + n), h('div', { class: 'ts' }, going ? 'in arrivo' : isNext ? nextText : 'non in libreria')]);
                     };
+                    (r.nomi_serie || []).forEach(function (n) { names[n] = 1; });       // le altre serie, per «Modifica serie»
                     all.forEach(function (x) { if (x.serie) { names[x.serie] = 1; } });
                     var eds0 = {}; allMine.forEach(function (x) { if (x.editore) { eds0[x.editore] = 1; } });
                     var years = allMine.map(function (x) { return x.anno; }).filter(Boolean).sort();

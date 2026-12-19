@@ -210,6 +210,14 @@ class Database:
         self.conn = sqlite3.connect(self.path, timeout=60)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
+        if self.path != ":memory:":
+            # WAL: le pagine leggono mentre il ciclo scrive (prima aspettavano la fine della sua transazione)
+            try:
+                if self.conn.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+                    self.conn.execute("PRAGMA journal_mode = WAL")
+                self.conn.execute("PRAGMA synchronous = NORMAL")
+            except sqlite3.OperationalError:
+                pass                     # file system che non regge WAL (alcune cartelle di rete): si resta come prima
         self.conn.executescript(SCHEMA)
         self.conn.executescript(MORE_SQL)
         for table, col, decl in MIGRATIONS:
