@@ -1930,6 +1930,9 @@ class App(PanelMixin):
             try:
                 if method == "GET" and not rest:
                     return 200, self._scheda_titolo(db, tipo, int(q["id"]))
+                if method == "GET" and rest == ["lingue"]:     # audio e sottotitoli dei file su disco
+                    from castarr import lingue_titolo
+                    return 200, lingue_titolo.of_title(db, tipo, int(q["id"]), self.settings.lingua_mia)
                 if method == "POST" and rest == ["cartella"]:
                     titles.set_folder(db, tipo, int(data["id"]), data.get("cartella"))
                     return 200, titles.detail(db, tipo, int(data["id"]))
