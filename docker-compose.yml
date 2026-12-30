@@ -17,7 +17,10 @@ services:
       - TZ=${TZ:-}                         # fuso orario: si sceglie al primo avvio (o qui, es. Europe/Rome)
       - PUID=${PUID:-1000}                 # i file in libreria appartengono a questo utente
       - PGID=${PGID:-1000}
+      # Solo su istanze private, da usare con il volume Codex qui sotto.
+      # - AGENT_CODEX_HOME=/home/agente/.codex
     volumes:
+      # - ./codex-login:/home/agente/.codex
       - ${CONFIG_DIR:-./config}:/config          # database, backup e impostazioni
       - ./castarr.yaml:/config/castarr.yaml:ro
       - ${MEDIA_DIR:?imposta MEDIA_DIR in .env}:/media

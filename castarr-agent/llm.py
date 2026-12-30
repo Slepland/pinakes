@@ -7,7 +7,8 @@ disco né nei log.
 
 - anthropic: il CLI «claude -p» (modalità agente con gli strumenti in sola lettura, come prima). Con una chiave
   API la si passa al CLI per quella sola chiamata; con «abbonamento» usa il login già fatto nel container.
-- openai, deepseek, qwen: API compatibili con OpenAI (chat/completions) con «function calling»: gli stessi
+- openai con abbonamento: Codex CLI con login ChatGPT nel worker; strumenti in sola lettura via MCP.
+- openai con chiave, deepseek, qwen: API compatibili con OpenAI (chat/completions) con «function calling»: gli stessi
   strumenti in sola lettura (gli script in /app/tools) diventano funzioni che il modello può chiamare, con un
   numero massimo di giri. Le immagini (riconoscere un fumetto) vanno solo ai modelli che le leggono.
 """
@@ -18,9 +19,11 @@ import base64
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 BASE_URLS = {
     "openai": "https://api.openai.com/v1",
@@ -85,6 +88,64 @@ def _claude(prov, prompt, tools_dir, tools, web, read, timeout, cwd, skill=False
 
 
 # ------------------------------------------------------------------ OpenAI e compatibili
+
+def _codex(prov, prompt, tools_dir, tools, web, read, timeout, cwd, skill=False):
+    home = os.environ.get("AGENT_CODEX_HOME")
+    if not home or not Path(home).is_absolute() or not Path(home).is_dir():
+        raise LLMError("Codex non abilitato: configura AGENT_CODEX_HOME sul servizio agente")
+    model = prov.get("modello") or DEFAULT_MODELS["openai"]
+    env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": cwd, "CODEX_HOME": home}
+    cmd = ["codex", "-a", "never", "exec", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+           "--skip-git-repo-check", "--sandbox", "read-only", "--disable", "shell_tool",
+           "--disable", "unified_exec", "--disable", "plugins", "--disable", "apps",
+           "--no-subagents", "--web-search", "disabled",
+           "-c", "forced_login_method=chatgpt", "-c", 'cli_auth_credentials_store="file"',
+           "--json", "--model=" + model]
+    names = [name for name in TOOL_DOCS if name in tools or web]
+    if names:
+        args = [str(Path(__file__).with_name("codex_tools.py").resolve()), os.path.abspath(tools_dir), *names]
+        # Stringhe e array JSON sono anche TOML valido dentro la tabella inline.
+        cmd.append("-c")
+        cmd.append("mcp_servers.pinakes={command=" + json.dumps(sys.executable, ensure_ascii=False)
+                   + ",args=" + json.dumps(args, ensure_ascii=False) + ",required=true,tool_timeout_sec=125}")
+    for image in read:
+        cmd.extend(["--image", os.path.join(cwd, image)])
+    try:
+        p = subprocess.run([*cmd, "-"], input=prompt, cwd=cwd, env=env, text=True,
+                           encoding="utf-8", errors="replace", capture_output=True, timeout=timeout)
+    except FileNotFoundError:
+        raise LLMError("Codex CLI non installato nel servizio agente") from None
+    except subprocess.TimeoutExpired:
+        # Non propagare la riga di comando o l'eventuale output parziale.
+        raise subprocess.TimeoutExpired("codex", timeout) from None
+    final, usage, failed = "", None, False
+    for line in p.stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("type")
+        if kind == "item.completed":
+            item = event.get("item") or {}
+            if item.get("type") == "agent_message":
+                final = item.get("text") or ""
+        elif kind == "turn.completed":
+            usage = event.get("usage")
+        elif kind == "turn.failed":
+            failed = True
+    if p.returncode or failed or not final:
+        diagnostic = (p.stdout + p.stderr).lower()
+        if any(s in diagnostic for s in ("401 unauthorized", "not logged in", "missing bearer",
+                                         "missing api key", "authentication required", "codex login")):
+            raise LLMError("login ChatGPT di Codex assente o scaduto")
+        if any(s in diagnostic for s in ("429 too many requests", "usage limit", "insufficient_quota")):
+            raise LLMError("limite d'uso Codex raggiunto (quota)")
+        raise LLMError("Codex non ha restituito una risposta valida")
+    print(json.dumps({"evento": "codex_risposta", "provider": "openai", "esito": "ok"}), flush=True)
+    return [], final, {"modello": model, "uso": usage}
+
 
 def _http(url, body, key, timeout):
     req = urllib.request.Request(url, data=json.dumps(body).encode(),
@@ -180,7 +241,12 @@ def run(prov: dict | None, prompt: str, tools_dir: str, tools=(), web=False, ima
             shutil.copytree(skill, os.path.join(d, ".claude", "skills", os.path.basename(skill.rstrip("/"))))
         elif skill:
             prompt = skill_body(skill) + "\n\n---\n\n" + prompt
-        fn = _claude if prov["nome"] == "anthropic" else _compat
+        if prov["nome"] == "anthropic":
+            fn = _claude
+        elif prov["nome"] == "openai" and prov.get("tipo") == "abbonamento":
+            fn = _codex
+        else:
+            fn = _compat
         return fn(prov, prompt, tools_dir, list(tools), web, files, timeout, d, skill=bool(skill))
 
 

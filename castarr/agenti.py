@@ -32,7 +32,7 @@ PROVIDER = {
     "anthropic": {"nome": "Anthropic (Claude)", "tipi": ["abbonamento", "chiave"], "modello": "claude-haiku-5-5",
                   "modelli": {"claude-haiku-5-5": "Haiku 5.5", "claude-sonnet-5-6": "Sonnet 5.6", "claude-opus-5-6": "Opus 5.6",
                               "claude-fable-5-2": "Fable 5.2"}},
-    "openai": {"nome": "OpenAI", "tipi": ["chiave"], "modello": "gpt-5.4-mini",
+    "openai": {"nome": "OpenAI", "tipi": ["chiave", "abbonamento"], "modello": "gpt-5.4-mini",
                "modelli": {"gpt-5.4-mini": "GPT-5.4 mini", "gpt-5.4": "GPT-5.4"}},
     "deepseek": {"nome": "DeepSeek", "tipi": ["chiave"], "modello": "deepseek-flash",
                  "modelli": {"deepseek-flash": "DeepSeek Flash", "deepseek-v4-pro": "DeepSeek V4 Pro"}},
@@ -62,10 +62,13 @@ def provider_list(db) -> list[dict]:
     out = []
     for pid, info in PROVIDER.items():
         p = saved.get(pid) or {}
+        tipo = p.get("tipo") or info["tipi"][0]
+        configurato = (bool(p.get("chiave")) if tipo == "chiave" else
+                        pid == "anthropic" or p.get("stato") == "valida")
         out.append({"id": pid, "nome": info["nome"], "tipi": info["tipi"], "modello_suggerito": info["modello"],
                     "modelli": [{"id": m, "nome": n} for m, n in info["modelli"].items()],
-                    "tipo": p.get("tipo") or info["tipi"][0], "chiave": _mask(p.get("chiave")),
-                    "configurato": bool(p.get("chiave")) or (pid == "anthropic" and p.get("tipo", "abbonamento") == "abbonamento"),
+                    "tipo": tipo, "chiave": _mask(p.get("chiave")) if tipo == "chiave" else "",
+                    "configurato": configurato,
                     "stato": p.get("stato") or "non_verificata", "stato_testo": STATI.get(p.get("stato") or "non_verificata"),
                     "messaggio": p.get("messaggio"), "verificato": p.get("verificato")})
     return out
@@ -81,8 +84,10 @@ def save_provider(db, pid: str, data: dict) -> dict:
         raise AgentiError(f"{PROVIDER[pid]['nome']}: tipo «{tipo}» non disponibile")
     if tipo != p.get("tipo"):
         p["stato"] = "non_verificata"
+        p.pop("messaggio", None)
+        p.pop("verificato", None)
     p["tipo"] = tipo
-    if "chiave" in data:
+    if tipo == "chiave" and "chiave" in data:
         k = str(data.get("chiave") or "").strip()
         if not k.startswith(MASK):                  # mascherata = lasciata com'era
             p["chiave"] = k or None

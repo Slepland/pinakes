@@ -3,3 +3,5 @@ data/
 .env
 __pycache__/
 *.pyc
+
+codex-login/

@@ -176,11 +176,17 @@ def prova_provider(settings, provider: dict) -> dict:
     req = urllib.request.Request(a["url"].rstrip("/") + "/prova", data=json.dumps({"provider": provider}).encode(),
                                  headers={"X-Api-Key": a["chiave"], "Content-Type": "application/json"})
     try:
-        return json.load(urllib.request.urlopen(req, timeout=120))
+        res = json.load(urllib.request.urlopen(req, timeout=120))
     except urllib.error.HTTPError as e:
-        return {"stato": "errore", "messaggio": f"servizio agente: errore {e.code} (è aggiornato?)"}
+        res = {"stato": "errore", "messaggio": f"servizio agente: errore {e.code} (è aggiornato?)"}
     except (urllib.error.URLError, OSError, ValueError) as e:
-        return {"stato": "non_raggiungibile", "messaggio": f"servizio agente non raggiungibile: {e}"}
+        res = {"stato": "non_raggiungibile", "messaggio": f"servizio agente non raggiungibile: {e}"}
+    if provider.get("nome") == "openai" and provider.get("tipo") == "abbonamento":
+        from castarr.agenti import STATI
+        stato = res.get("stato")
+        stato = stato if isinstance(stato, str) and stato in STATI else "errore"
+        print(json.dumps({"evento": "codex_prova", "esito": stato}) + "\n", end="", flush=True)
+    return res
 
 
 def fumetti(settings, azione: str, dati: dict) -> dict:

@@ -19,7 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
       "mozjpeg-lossless-optimization>=1.2.0" "natsort>=8.4.0" "numpy>=1.22.4" "PyMuPDF>=1.18.0" \
  && apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 
-# Agente di ricerca (castarr-agent) nello stesso container, FACOLTATIVO: Node + Claude Code si installano solo se
+# Agente di ricerca (castarr-agent) nello stesso container, FACOLTATIVO: Node e i CLI Claude/Codex si installano solo se
 # il contesto di build contiene castarr-agent/ (il pacchetto per gli amici no: qui non succede niente) e
 # CON_AGENTE=1 (predefinito; --build-arg CON_AGENTE=0 per escluderlo). Il codice dell'agente si copia più sotto.
 # Node: tarball ufficiale con controllo sha256 (stessa versione dell'immagine node:24 usata finora).
@@ -28,6 +28,7 @@ ARG NODE_VERSION=24.22.3
 ARG NODE_SHA256_X64=061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2
 ARG NODE_SHA256_ARM64=261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8
 ARG CLAUDE_CODE_VERSION=2.1.325
+ARG CODEX_CLI_VERSION=0.180.0
 COPY docker/entrypoint.sh castarr-agen[t]/Dockerfile /tmp/agente-ctx/
 RUN if [ "$CON_AGENTE" = "1" ] && [ -f /tmp/agente-ctx/Dockerfile ]; then \
       set -e; \
@@ -42,8 +43,8 @@ RUN if [ "$CON_AGENTE" = "1" ] && [ -f /tmp/agente-ctx/Dockerfile ]; then \
       tar -xzf /tmp/node.tgz -C /usr/local --strip-components=1 \
           --exclude='*/CHANGELOG.md' --exclude='*/LICENSE' --exclude='*/README.md'; \
       rm /tmp/node.tgz; \
-      npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"; \
-      node --version; claude --version; \
+      npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_CLI_VERSION}"; \
+      node --version; claude --version; codex --version; \
       apt-get purge -y curl; apt-get autoremove -y; rm -rf /var/lib/apt/lists/* /root/.npm; \
     fi; \
     rm -rf /tmp/agente-ctx

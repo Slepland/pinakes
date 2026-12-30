@@ -18,7 +18,10 @@ services:
       - AGENT_MODEL=claude-haiku-5-5
       - AGENT_TIMEOUT=240
       - HOME=/home/node
+      # Solo su istanze private, da usare con il volume Codex qui sotto.
+      # - AGENT_CODEX_HOME=/home/node/.codex
     volumes:
+      # - ./codex-login:/home/node/.codex
       - ${CLAUDE_HOME:?imposta CLAUDE_HOME (es. /home/utente)}/.claude:/home/node/.claude
       - ${CLAUDE_HOME}/.claude.json:/home/node/.claude.json
     networks: [castarr]

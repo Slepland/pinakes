@@ -3031,7 +3031,7 @@
                 var pc = h('div', { class: 'card mb-3' }, [h('h3', { class: 'mt-0' }, [icon('key'), ' Provider e credenziali']),
                     h('p', { class: 'small muted' }, 'Le chiavi restano nelle impostazioni di Pinakes: non vanno nei file dei prompt né nei log, e qui si vedono solo le ultime cifre. «Prova» fa una chiamata vera ma minima al provider (pochi token).')]);
                 r.provider.forEach(function (p) {
-                    var tipo = h('select', { class: 'form-select form-select-sm', style: 'max-width:10rem' }, p.tipi.map(function (t) { return h('option', { value: t }, t === 'chiave' ? 'chiave API' : 'abbonamento'); }));
+                    var tipo = h('select', { class: 'form-select form-select-sm', style: 'max-width:10rem' }, p.tipi.map(function (t) { return h('option', { value: t }, t === 'chiave' ? 'chiave API' : p.id === 'openai' ? 'abbonamento (Codex)' : 'abbonamento'); }));
                     tipo.value = p.tipo;
                     var key = h('input', { type: 'password', class: 'form-control form-control-sm', autocomplete: 'off', placeholder: p.chiave ? p.chiave : 'chiave API', style: 'max-width:16rem' });
                     function sync() { key.style.display = tipo.value === 'chiave' ? '' : 'none'; }
@@ -3040,7 +3040,7 @@
                     pc.appendChild(h('div', { class: 'hrow py-2', style: 'border-top:1px solid var(--tblr-border-color)' }, [
                         h('strong', { style: 'min-width:9rem' }, p.nome), tipo, key,
                         h('button', { class: 'btn btn-sm btn-primary', onclick: function () {
-                            var body = { tipo: tipo.value }; if (key.value) { body.chiave = key.value; }
+                            var body = { tipo: tipo.value }; if (tipo.value === 'chiave' && key.value) { body.chiave = key.value; }
                             api('POST', 'agenti/provider/' + p.id, body).then(function () { toast('Salvato'); load(); }, fail);
                         } }, 'Salva'),
                         h('button', { class: 'btn btn-sm', onclick: function (e) {
