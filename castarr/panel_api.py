@@ -239,14 +239,13 @@ class PanelMixin:
 
             from castarr import categories
 
-            def cat(tipo, row):
-                c, why = categories.of(self.settings, tipo, row)
-                return {"nome": c["nome"] if c else None, "perche": why, "scelta": row["category"]}
+            from castarr import regole
 
-            def rule(kind, rid, row=None):
-                c = categories.of(self.settings, kind, row)[0] if row is not None else None
-                from castarr import regole
-                return regole.summary(db, self.settings, kind, rid, c)
+            def cat_rule(tipo, row):
+                """Catalogo e regole del titolo: il catalogo si calcola una volta sola (serve a tutti e due)."""
+                c, why = categories.of(self.settings, tipo, row)
+                rule = regole.summary(db, self.settings, tipo, row["id"], c)
+                return {"nome": c["nome"] if c else None, "perche": why, "scelta": row["category"]}, rule
             counts = {r["show_id"]: r for r in db.conn.execute(
                 "SELECT show_id, COUNT(*) AS tot, SUM(file_path IS NOT NULL OR id IN (SELECT episodio FROM episodio_film "
                 "WHERE stato IN ('auto', 'confermato'))) AS su_disco, "
@@ -257,7 +256,7 @@ class PanelMixin:
                 """La data più recente fra aggiunta e ultimo file arrivato: per ordinare la libreria."""
                 return max((d for d in dates if d), default=None)
             serie = [{"id": s["id"], "titolo": s["title"], "titolo_locale": s["title_local"],
-                      "regola": rule("serie", s["id"], s), "categoria": cat("serie", s),
+                      "regola": cr[1], "categoria": cr[0],
                       "recente": recent(s["added_at"], counts[s["id"]]["ultimo_file"] if s["id"] in counts else None),
                       "spazio": sizes.get(("serie", s["id"])),
                       "anno": s["year"], "stato": s["status"], "monitorata": bool(s["monitored"]),
@@ -266,16 +265,16 @@ class PanelMixin:
                       "episodi": counts[s["id"]]["tot"] if s["id"] in counts else 0,
                       "su_disco": counts[s["id"]]["su_disco"] if s["id"] in counts else 0,
                       "prossima": nxt.get(("serie", s["id"]))}
-                     for s in db.shows()]
+                     for s in db.shows() for cr in [cat_rule("serie", s)]]
             film = [{"id": m["id"], "titolo": m["title"], "titolo_locale": m["title_local"],
-                     "regola": rule("film", m["id"], m), "visto": m["watched_at"], "categoria": cat("film", m),
+                     "regola": cr[1], "visto": m["watched_at"], "categoria": cr[0],
                      "recente": recent(m["added_at"], m["file_added_at"]),
                      "spazio": sizes.get(("film", m["id"])),
                      "anno": m["year"], "uscita": m["released"], "monitorato": bool(m["monitored"]),
                      "cartella": m["path"], "file": m["file_path"], "lingua": m["file_lang"],
                      "poster": m["poster"], "prossima": nxt.get(("film", m["id"])),
                      "voto": m["rating"] if (m["rating"] or 0) > 0 else None, "eta": m["certification"]}
-                    for m in db.movies()]
+                    for m in db.movies() for cr in [cat_rule("film", m)]]
             from castarr import scaffali               # gli scaffali sotto i cataloghi (issue #60)
             ts, tf = scaffali.di(db, "serie"), scaffali.di(db, "film")
             for x in serie:
