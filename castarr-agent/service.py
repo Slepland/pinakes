@@ -59,7 +59,7 @@ def parse_json(txt,greedy=False):
     return json.loads(m.group(1) if m else txt)
 
 # ------------------------------------------------------------------ riconoscere un fumetto o un libro
-RIC_FIELDS={"serie":str,"numero":str,"titolo":str,"autore":str,"editore":str,"anno":int,"lingua":str,"trama":str}
+RIC_FIELDS={"edizione":str,"serie":str,"numero":str,"titolo":str,"autore":str,"editore":str,"anno":int,"lingua":str,"trama":str}
 
 def prompt_riconosci(r,files):
     cosa="un fumetto" if r.get("tipo")=="fumetto" else "un libro"
@@ -91,6 +91,8 @@ def riconosci(r):
     out={}
     for k,typ in RIC_FIELDS.items():
         v=res.get(k)
+        if k=="edizione":
+            if not isinstance(v,str) or not v.strip() or v.strip().lower()=="null": continue
         if v in (None,"","null"): continue
         try: out[k]=int(str(v)[:4]) if typ is int else str(v).strip()[:600 if k=="trama" else 200]
         except ValueError: pass
@@ -213,7 +215,7 @@ COPERTINE_MAX=30
 def fumetti(r):
     """Un'azione su una serie o su un albo. Il prompt è corto: le istruzioni stanno nella skill."""
     t0=time.time(); az=ALIAS_FUMETTI.get(r.get("azione"),r.get("azione"))
-    dati=json.dumps({k:r.get(k) for k in ("serie","editore","edizione","totale","stato","albi","sorelle","altre_serie","testo","file","nome_fonte","libreria") if r.get(k) is not None},ensure_ascii=False)[:60000]
+    dati=json.dumps({k:r.get(k) for k in ("testo","serie","editore","edizione","totale","stato","albi","sorelle","altre_serie","file","nome_fonte","libreria") if r.get(k) is not None},ensure_ascii=False)[:60000]
     images,ids=[],[]                       # le copertine (verifica): contano più del nome del file
     for c in (r.get("copertine") or [])[:COPERTINE_MAX]:
         try:
