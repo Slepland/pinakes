@@ -672,6 +672,10 @@
     .help-foot { display: flex; gap: .4rem; padding: .6rem; border-top: 1px solid var(--line); }
     .help-foot textarea { resize: none; }
     .menu-pop.menu-float { position: fixed; right: auto; z-index: 1300; }
+    .menu-pop .menu-h { padding: .45rem .9rem .15rem; font-size: .75rem; color: var(--tblr-secondary); white-space: nowrap; }
+    .menu-pop.ag-menu { max-height: min(28rem, calc(100vh - 1rem)); overflow-y: auto; max-width: calc(100vw - 1rem); }
+    .menu-pop.ag-menu a .ti { width: 1.1rem; }
+    .ag-pick .btn { font-weight: 500; max-width: 100%; }
     .adv-box { margin-top: 1.6rem; padding-top: 1.1rem; border-top: 1px solid var(--line); }
     .adv-h { font-size: 1.15rem; margin: 0 0 .2rem; }
     .settings-layout { display: flex; align-items: flex-start; gap: 1.5rem; }
@@ -1508,7 +1512,7 @@
     function recognize(d, it, after, done, source, extra) {
         var ext = !!source;
         var box = h('div', {}, [h('p', {}, ext ? 'Cerco i dati su ' + source + '…' : 'L’agente sta guardando le prime pagine' + (d.tipo === 'libro' ? ' e l’inizio del testo' : '') + '. Di solito ci vuole un minuto o due.'),
-            h('div', { class: 'progress progress-sm' }, h('div', { class: 'progress-bar progress-bar-indeterminate' }))]);
+            h('div', { class: 'progress progress-sm' }, h('div', { class: 'progress-bar progress-bar-indeterminate' })), ext ? null : h('div', { class: 'mt-3' }, agentPick('riconosci'))]);
         modal((ext ? 'Dati da ' + source : 'Riconosci') + ': ' + d.file, box, false, false, !ext);
         api('POST', 'letture/' + d.id + (ext ? '/metadati' : '/riconosci'), extra || {}).then(function (job) {
             waitJob(job.id, function (j) {
@@ -1516,6 +1520,7 @@
                 // parlare con l'agente: un'indicazione («è un Color Fest», «il numero è 11») e si rifà il riconoscimento;
                 // le indicazioni restano per questo albo finché non le togli
                 if (!ext) {
+                    box.appendChild(agentPick('riconosci', function () { recognize(d, it, after, done); }) || h('span'));
                     var ind = (j.dettagli && j.dettagli.indicazioni) || [], say = h('textarea', { class: 'form-control form-control-sm', rows: 2, placeholder: 'Se l’agente ha sbagliato, diglielo: es. «è un Dylan Dog Color Fest», «il numero è l’11, il 2001 è l’anno»' });
                     box.appendChild(h('div', { class: 'mb-2 pb-2', style: 'border-bottom:1px solid var(--tblr-border-color)' }, [h('div', { class: 'fw-bold small mb-1' }, [icon('message-circle'), ' Parla con l’agente']),
                         ind.length ? h('div', { class: 'small mb-1' }, [h('span', { class: 'muted' }, 'Gli hai già detto: '), ind.join(' · ')]) : null, say,
@@ -1570,12 +1575,13 @@
     var COMIC_AGENT = { edizione: 'Trova l’edizione', completa: 'Completa la serie', ordine: 'Ordine di lettura', controlla: 'Controlla i dati' };
     function comicAgent(azione, scope, items, after) {
         var box = h('div', {}, [h('p', {}, 'L’agente sta lavorando (' + COMIC_AGENT[azione].toLowerCase() + '): può volerci qualche minuto.'),
-            h('div', { class: 'progress progress-sm' }, h('div', { class: 'progress-bar progress-bar-indeterminate' }))]);
+            h('div', { class: 'progress progress-sm' }, h('div', { class: 'progress-bar progress-bar-indeterminate' })), h('div', { class: 'mt-3' }, agentPick('fumetti'))]);
         modal(COMIC_AGENT[azione] + (scope.serie ? ': ' + scope.serie : ''), box, false, false, true);
         var byId = {}; (items || []).forEach(function (x) { byId[x.id] = x; });
         api('POST', 'letture/agente', Object.assign({ azione: azione }, scope)).then(function (job) {
             waitJob(job.id, function (j) {
                 box.innerHTML = '';
+                box.appendChild(agentPick('fumetti', function () { comicAgent(azione, scope, items, after); }) || h('span'));
                 if (j.stato === 'errore' || !j.dettagli) { box.appendChild(h('div', { class: 'alert alert-warning' }, 'L’agente non ce l’ha fatta: ' + (j.messaggio || 'nessuna risposta'))); return; }
                 var r = j.dettagli;
                 if (r.note) { box.appendChild(h('p', { class: 'small muted' }, r.note)); }
@@ -1623,7 +1629,7 @@
         // dopo una rinomina o un'unione la serie cambia nome: la finestra resta aperta e ricarica il controllo col nome nuovo
         function scopeUrl() { return 'letture/controllo?categoria=' + encodeURIComponent(cat) + '&serie=' + encodeURIComponent(serie); }
         function merged(dest) { if (dest) { serie = dest; } if (after) { after(dest); } load(); }
-        function busy(t) { box.innerHTML = ''; box.appendChild(h('p', {}, t)); box.appendChild(h('div', { class: 'progress progress-sm' }, h('div', { class: 'progress-bar progress-bar-indeterminate' }))); }
+        function busy(t) { box.innerHTML = ''; box.appendChild(h('p', {}, t)); box.appendChild(h('div', { class: 'progress progress-sm' }, h('div', { class: 'progress-bar progress-bar-indeterminate' }))); box.appendChild(h('div', { class: 'mt-3' }, agentPick('fumetti'))); }
         function start(extra) {
             busy('L’agente controlla nome, serie simili, doppioni, dati e mancanti: può volerci qualche minuto. Puoi chiudere: il risultato resta qui.');
             api('POST', 'letture/controllo', Object.assign({ categoria: cat, serie: serie }, extra || {})).then(function (job) { wait(job.id); }, function (e) { box.innerHTML = ''; box.appendChild(h('div', { class: 'alert alert-warning' }, e.message)); });
@@ -1644,7 +1650,7 @@
             box.innerHTML = '';
             var t = document.querySelector('#modalBox h3'); if (t && t.firstChild && t.firstChild.nodeType === 3) { t.firstChild.nodeValue = 'Controlla la serie: ' + serie; }
             box.appendChild(h('div', { class: 'hrow small muted mb-2' }, ['Controllo del ' + day(last.quando) + ' ' + new Date(last.quando).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
-                h('button', { class: 'btn btn-sm', onclick: function () { start(); } }, [icon('refresh'), 'Rifai il controllo'])]));
+                h('button', { class: 'btn btn-sm', onclick: function () { start(); } }, [icon('refresh'), 'Rifai il controllo']), agentPick('fumetti')]));
             // parlare con l'agente: un'indicazione («il 12 è uno speciale», «Almanacco Paura è un'altra testata») e si rifà il
             // controllo tenendone conto; le indicazioni restano e valgono anche per i controlli dopo, finché non le togli
             var ind = last.indicazioni || [], say = h('textarea', { class: 'form-control form-control-sm', rows: 2, placeholder: 'Se l’agente ha sbagliato, diglielo: es. «Almanacco Paura è un’altra testata», «il file 002 bis è il n. 3», «la serie ha 30 uscite»' });
@@ -2924,12 +2930,62 @@
             if (admin) {
                 main.appendChild(h('div', { class: 'card mt-4' }, [h('h3', { class: 'mt-0 mb-1' }, 'Da aggiungere'),
                     h('p', { class: 'small muted' }, 'Dalla libreria, di qualunque catalogo: le proposte per nome, la ricerca, e l’agente che riconosce anche i titoli tradotti in modo diverso, gli adattamenti e le serie a fumetti dello stesso mondo.'),
-                    tag.agente ? h('div', { class: 'hrow mb-2' }, [nota, agentBtn, agentState]) : null,
+                    tag.agente ? h('div', { class: 'hrow mb-2' }, [nota, agentBtn, agentPick('fumetti'), agentState]) : null,
                     h('div', { class: 'hrow mb-2' }, [qBox]), found]));
                 loadProposals();
                 if (SHELF_AGENT === id && tag.agente) { SHELF_AGENT = null; askAgent(); }
             }
         }, function (e) { fail(e); go('scaffali'); });
+    }
+    // Agente e modello dalle finestre che usano l'agente, senza passare da Impostazioni → Agenti: un pulsante che dice chi
+    // risponde («Claude · Haiku 5.5») e si cambia con un clic. È la stessa scelta delle Impostazioni: resta, e vale dalla
+    // richiesta dopo (una già partita finisce col modello di prima). again: se c'è, accanto compare «Rifai».
+    function agentPick(aid, again) {
+        if (!perm('amministra')) { return null; }
+        var A = null, P = [], label = h('span', { class: 'text-truncate' }, 'Modello…');
+        var btn = h('button', { class: 'btn btn-sm', type: 'button', title: 'Quale agente e quale modello risponde: cambialo da qui' }, [icon('robot'), label, icon('chevron-down ms-1 me-0')]);
+        function short(p) { return p.nome.replace(/^.*\((Claude)\)$/, '$1').replace(/ \(.*\)$/, ''); }
+        function nameOf(p, m) { var x = p.modelli.filter(function (y) { return y.id === m; })[0]; return x ? x.nome : m; }
+        // senza provider il modello scritto è di Anthropic (come in agenti.extra)
+        function cur() { return A.provider || (A.modello ? 'anthropic' : ''); }
+        function draw() {
+            var p = P.filter(function (x) { return x.id === cur(); })[0];
+            label.textContent = !A.attivo ? A.nome + ': spento' : p ? short(p) + ' · ' + nameOf(p, A.modello || p.modello_suggerito) : 'Modello predefinito';
+        }
+        function load() {
+            return api('GET', 'agenti').then(function (r) { A = r.agenti.filter(function (a) { return a.id === aid; })[0]; P = r.provider; draw(); });
+        }
+        function save(body, done) {
+            api('POST', 'agenti/' + aid, body).then(function (a) {
+                A = a; draw(); toast(done || A.nome + ': ' + label.textContent + ', dalla prossima richiesta');
+                document.querySelectorAll('.ag-pick').forEach(function (e) { if (e !== wrap && e._agente === aid) { e._load(); } });
+            }, fail);
+        }
+        function other(p) {
+            var m = prompt('Nome del modello di ' + p.nome + ', come lo scrive il provider:', cur() === p.id ? A.modello : '');
+            if (m && m.trim()) { save({ provider: p.id, modello: m.trim() }); }
+        }
+        function items() {
+            if (!A) { return [['Carico…']]; }
+            var on = cur(), out = [['«' + A.nome + '»: chi risponde']];
+            if (!A.attivo) { out.push(['power', 'Riaccendi questo agente', function () { save({ attivo: true }, A.nome + ': acceso'); }]); }
+            out.push([on ? 'point' : 'check', 'Predefinito del servizio', function () { save({ provider: '', modello: '' }); }]);
+            P.forEach(function (p) {
+                out.push(null);
+                if (!p.configurato) { out.push(['key', p.nome + ': aggiungi la chiave', function () { closeModal(); openSettings('Agenti'); }]); return; }
+                out.push([p.nome + ({ non_valida: ' · credenziale scaduta', esaurita: ' · credito esaurito' }[p.stato] || '')]);
+                var now = on === p.id ? (A.modello || p.modello_suggerito) : null;
+                p.modelli.concat(now && nameOf(p, now) === now ? [{ id: now, nome: now }] : []).forEach(function (m) {
+                    out.push([m.id === now ? 'check' : 'point', m.nome, function () { save({ provider: p.id, modello: m.id }); }]);
+                });
+                out.push(['pencil', 'Altro modello…', function () { other(p); }]);
+            });
+            return out;
+        }
+        var wrap = menu(items, '', btn, 'ag-menu');
+        wrap.classList.add('ag-pick'); wrap._agente = aid; wrap._load = function () { load().catch(function () {}); };
+        load().catch(function () { label.textContent = 'Modello'; });
+        return again ? h('div', { class: 'hrow mb-2' }, [wrap, h('button', { class: 'btn btn-sm', type: 'button', title: 'Rifà la richiesta con il modello scelto', onclick: again }, [icon('refresh'), 'Rifai'])]) : wrap;
     }
     // Agenti e provider LLM (issue #31)
     function agentsCard() {
@@ -3002,10 +3058,13 @@
                     pv.value = a.provider;
                     var mod = h('input', { type: 'text', class: 'form-control form-control-sm', placeholder: 'modello (vuoto = predefinito)', style: 'max-width:14rem' });
                     mod.value = a.modello;
+                    var hints = h('datalist', { id: 'agMod-' + a.id }); mod.setAttribute('list', hints.id);
+                    function hint() { hints.innerHTML = ''; r.provider.forEach(function (p) { if (p.id === (pv.value || 'anthropic')) { p.modelli.forEach(function (m) { hints.appendChild(h('option', { value: m.id }, m.nome)); }); } }); }
+                    pv.addEventListener('change', hint); hint();
                     pv.addEventListener('change', function () { var p = r.provider.filter(function (x) { return x.id === pv.value; })[0]; mod.placeholder = p ? 'es. ' + p.modello_suggerito : 'modello (vuoto = predefinito)'; });
                     ac.appendChild(h('div', { class: 'py-2', style: 'border-top:1px solid var(--tblr-border-color)' }, [
                         h('div', { class: 'hrow', style: 'margin:0' }, [on, h('strong', {}, a.nome), h('span', { class: 'small muted' }, a.cosa)]),
-                        h('div', { class: 'hrow mt-1', style: 'margin:0' }, [pv, mod,
+                        h('div', { class: 'hrow mt-1', style: 'margin:0' }, [pv, mod, hints,
                             h('button', { class: 'btn btn-sm', onclick: function () {
                                 api('POST', 'agenti/' + a.id, { provider: pv.value, modello: mod.value }).then(function () { toast('Salvato'); }, fail);
                             } }, 'Salva'),
@@ -3214,7 +3273,7 @@
                 });
             }, function (e) { box.innerHTML = ''; box.appendChild(h('p', { class: 'text-red' }, e.message)); });
         }
-        function ask() { return h('div', { class: 'hrow' }, [nota, h('button', { class: 'btn btn-sm btn-primary', onclick: start }, [icon('wand'), 'Chiedi all’agente'])]); }
+        function ask() { return h('div', { class: 'hrow' }, [nota, h('button', { class: 'btn btn-sm btn-primary', onclick: start }, [icon('wand'), 'Chiedi all’agente']), agentPick('fumetti')]); }
         function show(list) {
             box.innerHTML = '';
             if (!list.length) { box.appendChild(h('p', { class: 'muted' }, 'Nessuna proposta: prova a chiedere in un altro modo.')); box.appendChild(ask()); return; }
@@ -3764,7 +3823,7 @@
                 } }, [icon('message-chatbot'), 'Parliamone']);
                 main.appendChild(h('div', { class: 'card mb-4' }, [h('h3', { class: 'mt-0' }, 'Nuova lista di visione'),
                     h('p', { class: 'small muted' }, 'Scrivi un universo e decidetelo insieme: l’agente ti chiede cosa includere (film, serie, speciali, che ordine), propone una lista e la corregge con le tue risposte. Se non hai voglia di domande, «Decidi tu» la prepara subito intera. Si salva solo quando dici tu.'),
-                    h('div', { class: 'd-flex flex-wrap gap-2 align-items-center' }, [name, ord, start])]));
+                    h('div', { class: 'd-flex flex-wrap gap-2 align-items-center' }, [name, ord, start, agentPick('universo_dialogo')])]));
                 api('GET', 'universi/dialogo').then(function (open) {
                     if (!open.length) { return; }
                     main.insertBefore(h('div', { class: 'card mb-4' }, [h('h3', { class: 'mt-0' }, [icon('messages'), ' Conversazioni in corso']),
@@ -3842,7 +3901,7 @@
             api('DELETE', 'universi/dialogo/' + did).then(function () { closeModal(); go('universi'); }, fail);
         } }, [icon('trash'), 'Lascia perdere']);
         box.appendChild(log); box.appendChild(draft);
-        box.appendChild(h('div', { class: 'mt-2' }, [input, h('div', { class: 'hrow mt-2' }, [send, decide, save, drop]), state]));
+        box.appendChild(h('div', { class: 'mt-2' }, [input, h('div', { class: 'hrow mt-2' }, [send, decide, save, drop, agentPick('universo_dialogo')]), state]));
         modal('Universo: conversazione con l’agente', box);
         load();
     }
@@ -3956,6 +4015,7 @@
                 h('button', { class: 'btn btn-sm btn-ghost-secondary', title: 'Nuova conversazione', onclick: function () { HELP.msgs = []; helpSave(); helpDraw(); } }, icon('trash')),
                 h('button', { class: 'btn btn-sm btn-ghost-secondary', onclick: helpToggle }, icon('x'))]),
             h('div', { class: 'help-list' }),
+            h('div', { class: 'px-2 pt-2' }, agentPick('chat')),
             h('div', { class: 'help-foot' }, [input, h('button', { class: 'btn btn-primary', onclick: function () { helpSend(input.value); input.value = ''; } }, icon('send'))])]);
         document.body.appendChild(panel);
         helpDraw();
@@ -3999,19 +4059,21 @@
                 [icon('settings'), 'Apri Impostazioni → Cataloghi'])));
         }, fail);
     }
-    // Menu «⋯»: azioni secondarie (e quelle distruttive) fuori dalla vista. items: [[icona, testo, fn, pericolosa]] o null = separatore
+    // Menu «⋯»: azioni secondarie (e quelle distruttive) fuori dalla vista. items: [[icona, testo, fn, pericolosa]], null = separatore,
+    // [testo] = titoletto; oppure una funzione che li dà quando si apre. cls: una classe in più per il menu aperto
     var openMenu = null;
     document.addEventListener('click', function () { if (openMenu) { openMenu.remove(); openMenu = null; } });
     // un menu agganciato a un pulsante si chiude se la pagina scorre (resterebbe staccato)
-    window.addEventListener('scroll', function () { if (openMenu && openMenu.classList.contains('menu-float')) { openMenu.remove(); openMenu = null; } }, true);
-    function menu(items, label, trigger) {
+    window.addEventListener('scroll', function (e) { if (openMenu && openMenu.classList.contains('menu-float') && !openMenu.contains(e.target)) { openMenu.remove(); openMenu = null; } }, true);
+    function menu(items, label, trigger, cls) {
         var wrap = h('span', { class: 'menu-wrap' });
         var btn = trigger || h('button', { class: 'btn btn-sm btn-icon-only', type: 'button', title: label || 'Altre azioni' }, icon('dots'));
         btn.addEventListener('click', function (e) {
             e.stopPropagation();
             if (openMenu) { var was = openMenu._owner === wrap; openMenu.remove(); openMenu = null; if (was) { return; } }
-            var pop = h('div', { class: 'menu-pop menu-float' }, items.filter(function (x) { return x !== undefined && x !== false; }).map(function (it) {
+            var pop = h('div', { class: 'menu-pop menu-float' + (cls ? ' ' + cls : '') }, (typeof items === 'function' ? items() : items).filter(function (x) { return x !== undefined && x !== false; }).map(function (it) {
                 if (it === null) { return h('hr'); }
+                if (it.length === 1) { return h('div', { class: 'menu-h' }, it[0]); }
                 return h('a', { class: it[3] ? 'danger' : '', onclick: function (ev) { ev.stopPropagation(); pop.remove(); openMenu = null; it[2](); } }, [icon(it[0]), it[1]]);
             }));
             // sopra la pagina, agganciato al pulsante: dentro una locandina verrebbe tagliato
@@ -4530,7 +4592,7 @@
                 (function poll() {
                     api('GET', 'lavori/' + job.id).then(function (j) {
                         if (j.stato === 'in_coda' || j.stato === 'in_corso') { setTimeout(poll, 2500); return; }
-                        if (j.stato === 'errore' || !j.dettagli) { box.innerHTML = ''; box.appendChild(h('p', { class: 'text-red' }, 'L’agente non ce l’ha fatta: ' + (j.messaggio || 'errore'))); box.appendChild(h('button', { class: 'btn btn-sm', onclick: load }, 'Torna all’analisi')); return; }
+                        if (j.stato === 'errore' || !j.dettagli) { box.innerHTML = ''; box.appendChild(h('p', { class: 'text-red' }, 'L’agente non ce l’ha fatta: ' + (j.messaggio || 'errore'))); box.appendChild(h('div', { class: 'hrow' }, [h('button', { class: 'btn btn-sm', onclick: ask }, [icon('refresh'), 'Riprova']), agentPick('riconcilia'), h('button', { class: 'btn btn-sm btn-ghost-secondary', onclick: load }, 'Torna all’analisi')])); return; }
                         draw(j.dettagli);
                     }, function () { setTimeout(poll, 4000); });
                 })();
@@ -4588,7 +4650,7 @@
                 }, function (err) { e.currentTarget.disabled = false; fail(err); });
             } }, [icon('checks'), v.da_confermare ? 'Ho controllato: applica' : 'Applica']);
             acts.appendChild(applyBtn);
-            if (MENU.agente) { acts.appendChild(h('button', { class: 'btn', onclick: ask }, [icon('sparkles'), r.origine === 'agente' ? 'Richiedi all’agente' : 'Chiedi all’agente'])); }
+            if (MENU.agente) { acts.appendChild(h('button', { class: 'btn', onclick: ask }, [icon('sparkles'), r.origine === 'agente' ? 'Richiedi all’agente' : 'Chiedi all’agente'])); acts.appendChild(agentPick('riconcilia') || h('span')); }
             if (r.origine === 'agente') { acts.appendChild(h('button', { class: 'btn btn-ghost-secondary', onclick: load }, 'Torna all’analisi')); }
             box.appendChild(acts);
         }
@@ -6290,6 +6352,7 @@
             main.appendChild(head); main.appendChild(chips); main.appendChild(list);
             head.appendChild(countEl);
             head.appendChild(h('span', { style: 'flex:1' }));
+            if (MENU.agente && voci.length) { head.appendChild(agentPick('sciolti') || h('span')); }
             head.appendChild(h('button', { class: 'btn btn-sm', onclick: function () { VIEWS.sciolti(true); } }, [icon('refresh'), 'Ricontrolla']));
             if (!voci.length) { list.appendChild(emptyState('circle-check', 'Ogni video nelle cartelle dei titoli è collegato a un episodio o a un film.')); }
             var per = {};
@@ -7856,7 +7919,7 @@
         sezioneAperta: function () { return settingsSection; },
         // gli attrezzi per disegnare come il resto del pannello
         tile: tile, posterEl: posterEl, thumb: thumb, dashH: dashH, capStrip: capStrip, progressEl: progressEl, tableCard: tableCard,
-        groupRows: groupRows, statCard: statCard, cmdBox: cmdBox, menuButton: menu, when: when, day: day, gb: gb,
+        groupRows: groupRows, statCard: statCard, cmdBox: cmdBox, menuButton: menu, sceltaAgente: agentPick, when: when, day: day, gb: gb,
         editTitle: function (tipo, id, reload, tab) { editTitle(tipo, id, reload, tab); }, subForm: subForm, inputFor: inputFor,
         serie: function (id) { showSeries(id); }, elimina: function (tipo, id, dopo) { deleteDialog(tipo, id, dopo); },
         prossima: function (nx) { return shortNext(nx); }, azioni: function (ctx) { return pluginActions(ctx); },
