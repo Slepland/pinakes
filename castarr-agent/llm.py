@@ -27,7 +27,7 @@ BASE_URLS = {
     "deepseek": "https://api.deepseek.com/v1",
     "qwen": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
 }
-DEFAULT_MODELS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-5-mini", "deepseek": "deepseek-chat", "qwen": "qwen-plus"}
+DEFAULT_MODELS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-5.4-mini", "deepseek": "deepseek-flash", "qwen": "qwen-plus"}
 NO_IMAGES = {"deepseek"}
 MAX_TURNS = 16
 TOOL_DOCS = {
