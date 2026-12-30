@@ -2462,22 +2462,23 @@
             return best;
         });
     }
-    function duplicateReadings(nome, after) {
+    // into: un elemento della pagina «Doppioni» (Da sistemare) invece della finestra
+    function duplicateReadings(nome, after, into) {
         var box = h('div', {}, h('span', { class: 'small muted' }, 'Cerco le copie e confronto i file…'));
-        modal('Doppioni', box);
+        if (into) { into.innerHTML = ''; into.appendChild(box); } else { modal('Doppioni', box); }
         api('GET', 'letture/doppioni?categoria=' + encodeURIComponent(nome)).then(function (res) {
             var gs = res.gruppi || res;
             box.innerHTML = '';
             if (res.lavoro) {
                 var wait = h('div', { class: 'alert alert-info small' }, 'Sto confrontando ' + res.da_confrontare + ' file sul disco per capire quali sono identici (sui dischi lenti ci vuole qualche minuto). Intanto puoi già scegliere; quando ho finito aggiorno l’elenco.');
                 box.appendChild(wait);
-                waitJob(res.lavoro, function () { if (document.body.contains(box)) { closeModal(); duplicateReadings(nome, after); } });
+                waitJob(res.lavoro, function () { if (document.body.contains(box)) { if (!into) { closeModal(); } duplicateReadings(nome, after, into); } });
             }
             if (!gs.length) { box.appendChild(h('p', { class: 'muted' }, 'Nessun doppione: ogni opera ha una copia sola.')); return; }
             var ident = gs.filter(function (g) { return g.tipo === 'identici'; }).length;
             box.appendChild(h('p', { class: 'small' }, [h('strong', {}, gs.length + ' opere con più copie'), ' (' + ident + ' con file identici). Per ognuna è proposta la copia da tenere: già nella cartella giusta, poi quella letta, poi il formato migliore. Le altre vanno nel cestino (si possono ripristinare); lo stato di lettura, il voto e i dati che le mancano passano alla copia tenuta.']));
             var choice = {}, boxes = {};
-            var list = h('div', { style: 'max-height:55vh;overflow:auto' });
+            var list = h('div', { style: into ? '' : 'max-height:55vh;overflow:auto' });
             gs.forEach(function (g, gi) {
                 choice[gi] = { on: true, tieni: g.tieni };
                 var cb = h('input', { type: 'checkbox', class: 'form-check-input', checked: true, onchange: function () { choice[gi].on = cb.checked; } });
@@ -2508,7 +2509,7 @@
                 if (!confirm('Tenere una copia per ' + scelte.length + ' opere e mettere nel cestino le altre ' + n + '?')) { return; }
                 e.currentTarget.disabled = true; out.textContent = 'Sistemo…';
                 api('POST', 'letture/doppioni', { scelte: scelte }).then(function (r) {
-                    toast('Tenute ' + r.tenute + ', nel cestino ' + r.nel_cestino); closeModal(); if (after) { after(); }
+                    toast('Tenute ' + r.tenute + ', nel cestino ' + r.nel_cestino); if (!into) { closeModal(); } if (after) { after(); }
                 }, fail);
             } }, [icon('copy-check'), 'Tieni le copie scelte, le altre nel cestino']), out]));
         }, function (e) { box.innerHTML = ''; box.appendChild(h('div', { class: 'alert alert-warning' }, e.message)); });
@@ -6746,6 +6747,31 @@
             }, function () { setTimeout(poll, 4000); });
         })();
     }
+    // «Doppioni» in Da sistemare (Livio, 30/12): un catalogo alla volta. Fumetti e libri: le copie della stessa opera
+    // (come dal menu «⋯» del catalogo); film e serie: le copie doppie fra le cartelle (come in «Da abbinare»).
+    VIEWS.doppioni = function () {
+        var letture = (MENU.categorie || []).filter(function (c) { return c.tipo === 'fumetti' || c.tipo === 'libri'; });
+        var scelte = letture.map(function (c) { return [c.nome, c.nome, catIcon(c)]; });
+        if (!noSource()) { scelte.push(['__video', 'Film e serie', 'movie']); }
+        main.innerHTML = '';
+        if (!scelte.length) { main.appendChild(emptyState('circle-check', 'Non ci sono cataloghi in cui cercare doppioni.')); return; }
+        var cur = localStorage.getItem('castarr_doppioni');
+        if (!scelte.some(function (x) { return x[0] === cur; })) { cur = scelte[0][0]; }
+        var box = h('div', { class: 'card', style: 'padding:1rem' });
+        function show() {
+            localStorage.setItem('castarr_doppioni', cur);
+            seg.querySelectorAll('button').forEach(function (b) { b.classList.toggle('active', b.dataset.k === cur); });
+            if (cur === '__video') { box.innerHTML = ''; box.appendChild(duplicatesPanel()); return; }
+            duplicateReadings(cur, show, box);
+        }
+        var seg = h('div', { class: 'seg mb-3' }, scelte.map(function (x) {
+            return h('button', { class: 'btn btn-sm', type: 'button', 'data-k': x[0], onclick: function () { cur = x[0]; show(); } }, [icon(x[2]), x[1]]);
+        }));
+        main.appendChild(seg);
+        main.appendChild(box);
+        show();
+    };
+    PAGES.doppioni = ['Da sistemare', 'Doppioni', 'Le opere che hai in più copie, un catalogo alla volta. Per fumetti e libri Pinakes propone la copia da tenere (nella cartella giusta, poi quella letta, poi il formato migliore) e mette le altre nel cestino. Per film e serie unisce le copie doppie fra le cartelle e mostra prima cosa cancella.'];
     // Tutte le copie doppie insieme: dove tenerle, cosa succede a ognuna, «Unisci le selezionate»
     function duplicatesPanel() {
         var card = h('div', { class: 'card mb-4', style: 'padding:1rem' });
@@ -9880,6 +9906,7 @@
         var sistemare = [];
         if (!noSource()) { sistemare.push(['abbinare', 'Da abbinare', 'link', MENU.da_abbinare || null, 'warn']); }      // issue #50: dopo una fonte
         if (!noSource() && MENU.sciolti) { sistemare.push(['sciolti', 'File non agganciati', 'file-alert', MENU.sciolti, 'warn']); }   // issue #80
+        sistemare.push(['doppioni', 'Doppioni', 'copy']);
         sistemare.push(['grandi', 'File più grandi', 'file-zip']);
         hub('Da sistemare', 'tool', sistemare);
         pluginHubsAfter('Libreria', settingsNames(MENU.impostazioni));   // i gruppi dichiarati dai plugin
