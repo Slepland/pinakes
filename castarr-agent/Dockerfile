@@ -1,11 +1,12 @@
-# Servizio "agente di ricerca" per castarr: Claude Code non interattivo con soli strumenti di ricerca in lettura.
+# Servizio agenti per Pinakes: CLI non interattivi e strumenti di ricerca in sola lettura.
 FROM node:24-bookworm-slim
+ARG CODEX_CLI_VERSION=0.180.0
 RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates curl \
  && rm -rf /var/lib/apt/lists/* \
- && npm install -g @anthropic-ai/claude-code@2.1.325 \
- && claude --version
+ && npm install -g @anthropic-ai/claude-code@2.1.325 "@openai/codex@${CODEX_CLI_VERSION}" \
+ && claude --version && codex --version
 WORKDIR /app
-COPY service.py llm.py /app/
+COPY service.py llm.py codex_tools.py /app/
 COPY prompts /app/prompts
 COPY skills /app/skills
 COPY tools /app/tools
