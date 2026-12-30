@@ -2,6 +2,12 @@
 name: verifica
 description: Controllo unico di una serie a fumetti - nome giusto, altre serie della libreria che sono la stessa scritta in modo diverso, correzioni ai dati degli albi (anche l'edizione), uscite reali e numeri mancanti. Usala quando la richiesta chiede «verifica».
 ---
+
+Verifica anche l'edizione mancante per ogni albo. Se l'utente specifica l'edizione in «testo», proponila
+per ogni id interessato con una voce autonoma in proposte: {"id":123,"campo":"edizione","valore":"Deluxe","perche":"indicazione utente"}.
+Usa id e valore reali. Non limitarti alle note. Distingui edizione da editore e serie. Non estendere
+un'indicazione su un solo albo alle altre uscite. Se incerta, non inventare né cancellare un'edizione.
+
 # Controlla la serie
 
 Hai:

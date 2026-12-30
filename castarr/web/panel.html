@@ -1531,8 +1531,8 @@
                             ind.length ? h('button', { class: 'btn btn-sm', onclick: function () { recognize(d, it, after, done, null, { azzera_indicazioni: true }); } }, [icon('eraser'), 'Dimentica le indicazioni e rifai']) : null])]));
                 }
                 if (j.stato === 'errore' || !j.dettagli) { box.appendChild(h('div', { class: 'alert alert-warning' }, (ext ? source + ': ' : 'L’agente non ce l’ha fatta: ') + (j.messaggio || 'nessuna risposta'))); return; }
-                var p = j.dettagli, keys = ['serie', 'numero', 'titolo', 'autore', 'editore', 'anno', 'trama'], checks = {};
-                var label = { serie: 'Serie', numero: 'Numero', titolo: 'Titolo', autore: 'Autore', editore: 'Editore', anno: 'Anno', trama: 'Trama' };
+                var p = j.dettagli, keys = ['serie', 'edizione', 'numero', 'titolo', 'autore', 'editore', 'anno', 'trama'], checks = {};
+                var label = { serie: 'Serie', edizione: 'Edizione', numero: 'Numero', titolo: 'Titolo', autore: 'Autore', editore: 'Editore', anno: 'Anno', trama: 'Trama' };
                 var rows = keys.filter(function (k) { return p[k] != null && String(p[k]) !== String(d[k] == null ? '' : d[k]); }).map(function (k) {
                     var cb = h('input', { type: 'checkbox', class: 'form-check-input' }); cb.checked = true; checks[k] = cb;
                     return h('tr', {}, [h('td', {}, cb), h('td', { class: 'small muted' }, label[k]), h('td', { class: 'small' }, d[k] == null ? '—' : String(d[k])),
@@ -1692,7 +1692,7 @@
             box.appendChild(sect('Dati degli albi', 'checkup-list', props.length ? [h('div', { class: 'tbl-wrap' }, h('table', { class: 'table table-sm' }, [h('thead', {}, h('tr', {}, ['', 'Albo', 'Cosa', 'Proposta', 'Perché'].map(function (x) { return h('th', {}, x); }))),
                 h('tbody', {}, props.map(function (x) {
                     var a = albi[x.id] || {}, cb = h('input', { type: 'checkbox', class: 'form-check-input' }); cb.checked = true; checks.push([cb, x]);
-                    return h('tr', {}, [h('td', {}, cb), h('td', { class: 'small' }, lab(x.id)), h('td', { class: 'small muted' }, x.campo + (a[x.campo] != null && a[x.campo] !== '' ? ' (ora: ' + a[x.campo] + ')' : '')),
+                    return h('tr', {}, [h('td', {}, cb), h('td', { class: 'small' }, lab(x.id)), h('td', { class: 'small muted' }, (x.campo === 'edizione' ? 'Edizione' : x.campo) + (a[x.campo] != null && a[x.campo] !== '' ? ' (ora: ' + a[x.campo] + ')' : '')),
                         h('td', { class: 'small fw-bold' }, x.valore === '' ? (x.campo === 'edizione' ? 'standard' : '(vuoto)') : x.valore), h('td', { class: 'small' }, x.perche || '')]);
                 }))])),
                 h('button', { class: 'btn btn-primary btn-sm', onclick: function () {

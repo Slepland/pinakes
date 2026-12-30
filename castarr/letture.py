@@ -899,7 +899,7 @@ def agent_request(row, reader: "Reader", pages: int = 3) -> dict:
     import base64
     path = Path(row["path"])
     out = {"tipo": row["tipo"], "file": path.name, "cartella": "/".join(path.parts[-3:-1]),
-           "attuali": {k: row[k] for k in ("serie", "numero", "titolo", "autore", "editore", "anno") if row[k]},
+           "attuali": {k: row[k] for k in ("serie", "edizione", "numero", "titolo", "autore", "editore", "anno") if row[k]},
            "pagine": []}
     imgs = []
     if row["formato"] == "epub":
